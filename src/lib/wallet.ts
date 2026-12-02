@@ -887,7 +887,11 @@ export async function respondToConnectionRequest(params: {
 
   const notifId = `${params.request.id}_reply`;
   const responderType = params.responder.account_type === "client" ? "client" : "freelancer";
-  const responderName = params.responder.display_name.trim().slice(0, 80);
+  const rawResponderName =
+    params.responder.display_name.trim() || params.responder.username || "عضو دخل";
+  const responderName = (
+    rawResponderName.length >= 2 ? rawResponderName : "عضو دخل"
+  ).slice(0, 80);
   const notifType: NotificationType =
     params.decision === "accepted" ? "request_accepted" : "request_declined";
   const title =

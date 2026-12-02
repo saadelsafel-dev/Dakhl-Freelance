@@ -1233,8 +1233,15 @@ function App({
         showToast("تم الرد على هذا الطلب مسبقًا.");
       } else if (error instanceof Error && error.message === "INSUFFICIENT_TRANSACTIONS") {
         showToast("رصيد المعاملات غير كافٍ — يرجى شحن المحفظة أولًا لقبول الطلب.");
-      } else if (error instanceof Error) {
+      } else if (
+        error instanceof Error &&
+        (error.message.includes("Missing or insufficient permissions") ||
+          error.message.includes("Quota exceeded"))
+      ) {
         setFatalError(error);
+      } else {
+        console.error("Failed to respond to connection request:", error);
+        showToast("تعذر إتمام الرد على الطلب حاليًا. حاول مرة أخرى.");
       }
     } finally {
       setRespondingRequestId(null);

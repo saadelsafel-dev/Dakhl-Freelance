@@ -252,14 +252,120 @@ service cloud.firestore {
         : 20;
     }
 
-    function expectedPostDebitBalance(prevBalance) {
-      return prevBalance >= configuredTransactionPriceEgp()
-        ? prevBalance - configuredTransactionPriceEgp()
-        : 0;
+    function matchesDebitBalanceWithPrice(prevBalance, nextBalance, unitPrice) {
+      return nextBalance == (prevBalance >= unitPrice ? prevBalance - unitPrice : 0);
+    }
+
+    function matchesDebitBalance(prevBalance, nextBalance) {
+      return matchesDebitBalanceWithPrice(prevBalance, nextBalance, configuredTransactionPriceEgp());
     }
 
     function expectedWalletPriority(balanceEgp, remainingTx) {
       return (balanceEgp > 10000000 ? 10000000 : balanceEgp) * 100 + (remainingTx > 99 ? 99 : remainingTx);
+    }
+
+    function matchesProfileDebitSync(data, prevWallet, nextWallet) {
+      return nextWallet.updatedAt == request.time
+        && nextWallet.remaining_transactions < prevWallet.remaining_transactions
+        && data.has_balance == (nextWallet.balance_egp > 0 || nextWallet.remaining_transactions > 0)
+        && data.wallet_priority == expectedWalletPriority(nextWallet.balance_egp, nextWallet.remaining_transactions);
+    }
+
+    function matchesProfileRefundSync(data, prevWallet, nextWallet) {
+      return nextWallet.updatedAt == request.time
+        && nextWallet.remaining_transactions == prevWallet.remaining_transactions + 1
+        && ('last_refund_request_id' in nextWallet)
+        && nextWallet.last_refund_request_id is string
+        && existsAfter(/databases/$(database)/documents/wallet_transactions/$(nextWallet.last_refund_request_id + '_refund'))
+        && data.has_balance == true
+        && data.wallet_priority is int
+        && data.wallet_priority >= 0
+        && data.wallet_priority <= 1000000100;
+    }
+
+    function matchesRefundWalletUpdate(data, prev, userId, reqDoc, debitTx) {
+      return reqDoc.status == 'accepted'
+        && reqDoc.toUserId == userId
+        && (reqDoc.fromUserId == request.auth.uid || reqDoc.toUserId == request.auth.uid)
+        && (!('deal_status' in reqDoc) || reqDoc.deal_status == 'active')
+        && data.remaining_transactions == prev.remaining_transactions + 1
+        && data.balance_egp == prev.balance_egp + debitTx.amount_egp
+        && data.is_unlocked == (data.remaining_transactions > 0);
+    }
+
+    function matchesWalletDebitTxCreate(data, prevWallet, nextWallet, prevReq, nextReq) {
+      return nextWallet.updatedAt == request.time
+        && nextWallet.remaining_transactions == prevWallet.remaining_transactions - 1
+        && data.amount_egp == prevWallet.balance_egp - nextWallet.balance_egp
+        && prevReq.toUserId == request.auth.uid
+        && prevReq.status == 'pending'
+        && nextReq.status == 'accepted'
+        && nextReq.updatedAt == request.time;
+    }
+
+    function matchesWalletRefundTxCreate(data, prevReq, nextReq, debitTx, nextWallet) {
+      return prevReq.status == 'accepted'
+        && prevReq.toUserId == data.userId
+        && (prevReq.fromUserId == request.auth.uid || prevReq.toUserId == request.auth.uid)
+        && (!('deal_status' in prevReq) || prevReq.deal_status == 'active')
+        && debitTx.type == 'debit'
+        && debitTx.userId == data.userId
+        && data.amount_egp == debitTx.amount_egp
+        && nextReq.deal_status == 'cancelled'
+        && nextReq.updatedAt == request.time
+        && nextWallet.updatedAt == request.time
+        && nextWallet.last_refund_request_id == data.requestId;
+    }
+
+    function matchesReplyNotifAfter(notif, requestId, expectedUserId) {
+      return notif.requestId == requestId
+        && notif.userId == expectedUserId
+        && notif.actorUserId == request.auth.uid;
+    }
+
+    function matchesAcceptDebitTxAfter(data, debitTx, requestId) {
+      return debitTx.userId == request.auth.uid
+        && debitTx.requestId == requestId
+        && debitTx.type == 'debit'
+        && debitTx.transactions_delta == -1
+        && (!('accepted_fee_egp' in data) || data.accepted_fee_egp == debitTx.amount_egp);
+    }
+
+    function matchesDealNotifAfter(notif, requestId, expectedType) {
+      return notif.requestId == requestId
+        && notif.type == expectedType
+        && notif.actorUserId == request.auth.uid;
+    }
+
+    function matchesCancelRefundTxAfter(data, expectedUserId, requestId, debitTx, refundTx) {
+      return refundTx.userId == expectedUserId
+        && refundTx.requestId == requestId
+        && refundTx.type == 'credit'
+        && refundTx.transactions_delta == 1
+        && refundTx.amount_egp == debitTx.amount_egp
+        && data.refunded_amount_egp == debitTx.amount_egp;
+    }
+
+    function matchesReplyNotifConnection(data, prevReq, nextReq) {
+      return prevReq.toUserId == request.auth.uid
+        && prevReq.fromUserId == data.userId
+        && (
+          (data.type == 'request_accepted' && nextReq.status == 'accepted')
+          || (data.type == 'request_declined' && nextReq.status == 'declined')
+        );
+    }
+
+    function matchesDealNotifConnection(data, prevReq, nextReq) {
+      return prevReq.status == 'accepted'
+        && (
+          (prevReq.fromUserId == request.auth.uid && prevReq.toUserId == data.userId)
+          || (prevReq.toUserId == request.auth.uid && prevReq.fromUserId == data.userId)
+        )
+        && nextReq.updatedAt == request.time
+        && (
+          (data.type == 'deal_delivered' && nextReq.deal_status == 'delivered')
+          || (data.type == 'deal_cancelled' && nextReq.deal_status == 'cancelled')
+        );
     }
 
     function isValidTopupRequestCreate(data, requestId) {
@@ -656,10 +762,6 @@ service cloud.firestore {
         && isValidId(userId)
         && (
           (
-            isAdmin()
-            && isValidAdminProfileSync(incoming(), existing(), userId)
-          )
-          || (
             isValidProfile(incoming(), userId)
             && incoming().id == existing().id
             && incoming().createdAt == existing().createdAt
@@ -747,17 +849,11 @@ service cloud.firestore {
                   'wallet_priority',
                   'updatedAt'
                 ])
-                && existsAfter(/databases/$(database)/documents/wallets/$(userId))
-                && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.updatedAt == request.time
-                && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.remaining_transactions
-                   < get(/databases/$(database)/documents/wallets/$(userId)).data.remaining_transactions
-                && incoming().has_balance == (
-                  getAfter(/databases/$(database)/documents/wallets/$(userId)).data.balance_egp > 0
-                  || getAfter(/databases/$(database)/documents/wallets/$(userId)).data.remaining_transactions > 0
-                )
-                && incoming().wallet_priority == expectedWalletPriority(
-                  getAfter(/databases/$(database)/documents/wallets/$(userId)).data.balance_egp,
-                  getAfter(/databases/$(database)/documents/wallets/$(userId)).data.remaining_transactions
+                && exists(/databases/$(database)/documents/wallets/$(userId))
+                && matchesProfileDebitSync(
+                  incoming(),
+                  get(/databases/$(database)/documents/wallets/$(userId)).data,
+                  getAfter(/databases/$(database)/documents/wallets/$(userId)).data
                 )
               )
               || (
@@ -767,19 +863,18 @@ service cloud.firestore {
                   'wallet_priority',
                   'updatedAt'
                 ])
-                && existsAfter(/databases/$(database)/documents/wallets/$(userId))
-                && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.updatedAt == request.time
-                && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.remaining_transactions
-                   == get(/databases/$(database)/documents/wallets/$(userId)).data.remaining_transactions + 1
-                && ('last_refund_request_id' in getAfter(/databases/$(database)/documents/wallets/$(userId)).data)
-                && getAfter(/databases/$(database)/documents/wallets/$(userId)).data.last_refund_request_id is string
-                && existsAfter(/databases/$(database)/documents/wallet_transactions/$(getAfter(/databases/$(database)/documents/wallets/$(userId)).data.last_refund_request_id + '_refund'))
-                && incoming().has_balance == true
-                && incoming().wallet_priority is int
-                && incoming().wallet_priority >= 0
-                && incoming().wallet_priority <= 1000000100
+                && exists(/databases/$(database)/documents/wallets/$(userId))
+                && matchesProfileRefundSync(
+                  incoming(),
+                  get(/databases/$(database)/documents/wallets/$(userId)).data,
+                  getAfter(/databases/$(database)/documents/wallets/$(userId)).data
+                )
               )
             )
+          )
+          || (
+            isAdmin()
+            && isValidAdminProfileSync(incoming(), existing(), userId)
           )
         );
       allow delete: if false;
@@ -880,8 +975,7 @@ service cloud.firestore {
           'updatedAt'
         ])
         && (
-          isAdmin()
-          || (
+          (
             isOwner(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'balance_egp',
@@ -892,38 +986,24 @@ service cloud.firestore {
             && existing().remaining_transactions >= 1
             && incoming().remaining_transactions == existing().remaining_transactions - 1
             && incoming().is_unlocked == (incoming().remaining_transactions > 0)
-            && incoming().balance_egp == expectedPostDebitBalance(existing().balance_egp)
-            && (
-              !exists(/databases/$(database)/documents/profiles/$(userId))
-              || getAfter(/databases/$(database)/documents/profiles/$(userId)).data.updatedAt == request.time
-            )
+            && matchesDebitBalance(existing().balance_egp, incoming().balance_egp)
+            && getAfter(/databases/$(database)/documents/profiles/$(userId)).data.updatedAt == request.time
           )
           || (
             ('last_refund_request_id' in incoming())
             && incoming().last_refund_request_id is string
             && isValidId(incoming().last_refund_request_id)
-            && exists(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id))
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id)).data.status == 'accepted'
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id)).data.toUserId == userId
-            && (
-              get(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id)).data.fromUserId == request.auth.uid
-              || get(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id)).data.toUserId == request.auth.uid
+            && matchesRefundWalletUpdate(
+              incoming(),
+              existing(),
+              userId,
+              get(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id)).data,
+              get(/databases/$(database)/documents/wallet_transactions/$(incoming().last_refund_request_id + '_debit')).data
             )
-            && (
-              !('deal_status' in get(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id)).data)
-              || get(/databases/$(database)/documents/connection_requests/$(incoming().last_refund_request_id)).data.deal_status == 'active'
-            )
-            && exists(/databases/$(database)/documents/wallet_transactions/$(incoming().last_refund_request_id + '_debit'))
-            && !exists(/databases/$(database)/documents/wallet_transactions/$(incoming().last_refund_request_id + '_refund'))
             && existsAfter(/databases/$(database)/documents/wallet_transactions/$(incoming().last_refund_request_id + '_refund'))
-            && incoming().remaining_transactions == existing().remaining_transactions + 1
-            && incoming().balance_egp == existing().balance_egp + get(/databases/$(database)/documents/wallet_transactions/$(incoming().last_refund_request_id + '_debit')).data.amount_egp
-            && incoming().is_unlocked == (incoming().remaining_transactions > 0)
-            && (
-              !exists(/databases/$(database)/documents/profiles/$(userId))
-              || getAfter(/databases/$(database)/documents/profiles/$(userId)).data.updatedAt == request.time
-            )
+            && getAfter(/databases/$(database)/documents/profiles/$(userId)).data.updatedAt == request.time
           )
+          || isAdmin()
         );
       allow delete: if false;
     }
@@ -985,53 +1065,34 @@ service cloud.firestore {
         && isValidWalletTransaction(incoming(), txId)
         && incoming().createdAt == request.time
         && (
-          isAdmin()
-          || (
+          (
             incoming().userId == request.auth.uid
             && incoming().type == 'debit'
             && incoming().transactions_delta == -1
             && incoming().requestId is string
             && txId == incoming().requestId + '_debit'
-            && exists(/databases/$(database)/documents/wallets/$(request.auth.uid))
-            && existsAfter(/databases/$(database)/documents/wallets/$(request.auth.uid))
-            && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.updatedAt == request.time
-            && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.remaining_transactions
-               == get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.remaining_transactions - 1
-            && incoming().amount_egp
-               == get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance_egp
-                  - getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance_egp
-            && exists(/databases/$(database)/documents/connection_requests/$(incoming().requestId))
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.toUserId == request.auth.uid
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.status == 'pending'
-            && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.status == 'accepted'
-            && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.updatedAt == request.time
+            && matchesWalletDebitTxCreate(
+              incoming(),
+              get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data,
+              getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data,
+              get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data,
+              getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data
+            )
           )
           || (
             incoming().type == 'credit'
             && incoming().transactions_delta == 1
             && incoming().requestId is string
             && txId == incoming().requestId + '_refund'
-            && exists(/databases/$(database)/documents/connection_requests/$(incoming().requestId))
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.status == 'accepted'
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.toUserId == incoming().userId
-            && (
-              get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.fromUserId == request.auth.uid
-              || get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.toUserId == request.auth.uid
+            && matchesWalletRefundTxCreate(
+              incoming(),
+              get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data,
+              getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data,
+              get(/databases/$(database)/documents/wallet_transactions/$(incoming().requestId + '_debit')).data,
+              getAfter(/databases/$(database)/documents/wallets/$(incoming().userId)).data
             )
-            && (
-              !('deal_status' in get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data)
-              || get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.deal_status == 'active'
-            )
-            && exists(/databases/$(database)/documents/wallet_transactions/$(incoming().requestId + '_debit'))
-            && get(/databases/$(database)/documents/wallet_transactions/$(incoming().requestId + '_debit')).data.type == 'debit'
-            && get(/databases/$(database)/documents/wallet_transactions/$(incoming().requestId + '_debit')).data.userId == incoming().userId
-            && incoming().amount_egp == get(/databases/$(database)/documents/wallet_transactions/$(incoming().requestId + '_debit')).data.amount_egp
-            && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.deal_status == 'cancelled'
-            && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.updatedAt == request.time
-            && existsAfter(/databases/$(database)/documents/wallets/$(incoming().userId))
-            && getAfter(/databases/$(database)/documents/wallets/$(incoming().userId)).data.updatedAt == request.time
-            && getAfter(/databases/$(database)/documents/wallets/$(incoming().userId)).data.last_refund_request_id == incoming().requestId
           )
+          || isAdmin()
         );
       allow update: if false;
       allow delete: if false;
@@ -1073,10 +1134,11 @@ service cloud.firestore {
             && incoming().status in ['accepted', 'declined']
             && incoming().respondedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'respondedAt', 'deal_status', 'accepted_fee_egp'])
-            && existsAfter(/databases/$(database)/documents/notifications/$(requestId + '_reply'))
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_reply')).data.requestId == requestId
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_reply')).data.userId == existing().fromUserId
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_reply')).data.actorUserId == request.auth.uid
+            && matchesReplyNotifAfter(
+              getAfter(/databases/$(database)/documents/notifications/$(requestId + '_reply')).data,
+              requestId,
+              existing().fromUserId
+            )
             && (
               (
                 incoming().status == 'declined'
@@ -1087,17 +1149,14 @@ service cloud.firestore {
                 && (!('deal_status' in incoming()) || incoming().deal_status == 'active')
                 && (
                   (
-                    isAdmin()
-                    && !existsAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit'))
-                  )
-                  || (
                     existsAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit'))
-                    && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data.userId == request.auth.uid
-                    && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data.requestId == requestId
-                    && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data.type == 'debit'
-                    && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data.transactions_delta == -1
-                    && (!('accepted_fee_egp' in incoming()) || incoming().accepted_fee_egp == getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data.amount_egp)
+                    && matchesAcceptDebitTxAfter(
+                      incoming(),
+                      getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data,
+                      requestId
+                    )
                   )
+                  || isAdmin()
                 )
               )
             )
@@ -1137,10 +1196,11 @@ service cloud.firestore {
             && incoming().delivery_checked_by == request.auth.uid
             && incoming().deliveredAt == request.time
             && incoming().deliveredBy == request.auth.uid
-            && existsAfter(/databases/$(database)/documents/notifications/$(requestId + '_delivered'))
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_delivered')).data.requestId == requestId
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_delivered')).data.type == 'deal_delivered'
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_delivered')).data.actorUserId == request.auth.uid
+            && matchesDealNotifAfter(
+              getAfter(/databases/$(database)/documents/notifications/$(requestId + '_delivered')).data,
+              requestId,
+              'deal_delivered'
+            )
           )
           || (
             (existing().fromUserId == request.auth.uid || existing().toUserId == request.auth.uid)
@@ -1156,10 +1216,11 @@ service cloud.firestore {
             && incoming().deal_status == 'cancelled'
             && incoming().cancelledAt == request.time
             && incoming().cancelledBy == request.auth.uid
-            && existsAfter(/databases/$(database)/documents/notifications/$(requestId + '_cancelled'))
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_cancelled')).data.requestId == requestId
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_cancelled')).data.type == 'deal_cancelled'
-            && getAfter(/databases/$(database)/documents/notifications/$(requestId + '_cancelled')).data.actorUserId == request.auth.uid
+            && matchesDealNotifAfter(
+              getAfter(/databases/$(database)/documents/notifications/$(requestId + '_cancelled')).data,
+              requestId,
+              'deal_cancelled'
+            )
             && (
               (
                 !exists(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit'))
@@ -1167,15 +1228,13 @@ service cloud.firestore {
               )
               || (
                 exists(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit'))
-                && existsAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_refund'))
-                && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_refund')).data.userId == existing().toUserId
-                && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_refund')).data.requestId == requestId
-                && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_refund')).data.type == 'credit'
-                && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_refund')).data.transactions_delta == 1
-                && getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_refund')).data.amount_egp
-                   == get(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data.amount_egp
-                && incoming().refunded_amount_egp
-                   == get(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data.amount_egp
+                && matchesCancelRefundTxAfter(
+                  incoming(),
+                  existing().toUserId,
+                  requestId,
+                  get(/databases/$(database)/documents/wallet_transactions/$(requestId + '_debit')).data,
+                  getAfter(/databases/$(database)/documents/wallet_transactions/$(requestId + '_refund')).data
+                )
               )
             )
           )
@@ -1247,15 +1306,10 @@ service cloud.firestore {
           || (
             incoming().type in ['request_accepted', 'request_declined']
             && notifId == incoming().requestId + '_reply'
-            && exists(/databases/$(database)/documents/connection_requests/$(incoming().requestId))
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.toUserId == request.auth.uid
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.fromUserId == incoming().userId
-            && existsAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId))
-            && (
-              (incoming().type == 'request_accepted'
-                && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.status == 'accepted')
-              || (incoming().type == 'request_declined'
-                && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.status == 'declined')
+            && matchesReplyNotifConnection(
+              incoming(),
+              get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data,
+              getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data
             )
           )
           || (
@@ -1283,25 +1337,10 @@ service cloud.firestore {
               (incoming().type == 'deal_delivered' && notifId == incoming().requestId + '_delivered')
               || (incoming().type == 'deal_cancelled' && notifId == incoming().requestId + '_cancelled')
             )
-            && exists(/databases/$(database)/documents/connection_requests/$(incoming().requestId))
-            && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.status == 'accepted'
-            && (
-              (
-                get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.fromUserId == request.auth.uid
-                && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.toUserId == incoming().userId
-              )
-              || (
-                get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.toUserId == request.auth.uid
-                && get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.fromUserId == incoming().userId
-              )
-            )
-            && existsAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId))
-            && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.updatedAt == request.time
-            && (
-              (incoming().type == 'deal_delivered'
-                && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.deal_status == 'delivered')
-              || (incoming().type == 'deal_cancelled'
-                && getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data.deal_status == 'cancelled')
+            && matchesDealNotifConnection(
+              incoming(),
+              get(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data,
+              getAfter(/databases/$(database)/documents/connection_requests/$(incoming().requestId)).data
             )
           )
         );
