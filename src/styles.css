@@ -1700,20 +1700,6 @@ body {
   gap: 16px;
   min-width: 0;
 }
-.dp-topbar-brand {
-  font-size: 24px;
-  font-weight: 800;
-  letter-spacing: 0.5px;
-  color: #173D31;
-  white-space: nowrap;
-}
-.dp-topbar-brand-dot {
-  color: #BCEB78;
-  background: #173D31;
-  border-radius: 6px;
-  padding: 0 6px;
-  margin-inline-start: 4px;
-}
 .dp-topbar-actions {
   display: flex;
   align-items: center;

@@ -4430,9 +4430,6 @@ function ProfileVisitorView({
           >
             <ArrowRight size={20} />
           </button>
-          <span className="dp-topbar-brand">
-            DAKHL<span className="dp-topbar-brand-dot">.</span>
-          </span>
           <span className="dp-sub" style={{ fontWeight: 400 }}>
             {isOwnPreview ? "معاينة البروفايل كزائر" : `@${member.username} · ${jobTitle}`}
           </span>
@@ -5343,9 +5340,6 @@ function ProfileContent({
     <div className="dp-shell" dir="rtl">
       <div className="dp-topbar">
         <div className="dp-topbar-start">
-          <span className="dp-topbar-brand">
-            DAKHL<span className="dp-topbar-brand-dot">.</span>
-          </span>
           <span className="dp-sub" style={{ fontWeight: 400 }}>
             تعديل البروفايل · {statusLabel}
           </span>
