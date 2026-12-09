@@ -1,5 +1,7 @@
 export type ExperienceLevel = "beginner" | "intermediate" | "professional" | "no_experience";
 export type AccountType = "freelancer" | "client";
+export type WorkTypeOption = "freelance" | "part_time" | "full_time";
+export type MessagingPrivacy = "everyone" | "verified" | "none";
 
 export interface PortfolioProject {
   id: string;
@@ -7,12 +9,15 @@ export interface PortfolioProject {
   description: string | null;
   image_url: string | null;
   video_drive_url: string | null;
+  is_featured?: boolean;
+  sort_order?: number;
 }
 
 export interface DakhlProfile {
   id: string;
   username: string;
   display_name: string;
+  job_title?: string | null;
   avatar_url: string | null;
   cover_url?: string | null;
   governorate: string | null;
@@ -24,6 +29,11 @@ export interface DakhlProfile {
   profile_completed: boolean;
   skills: string[];
   interests: string[];
+  available_for_work?: boolean;
+  work_types?: WorkTypeOption[];
+  offers_services?: boolean;
+  seeking_work?: boolean;
+  messaging_privacy?: MessagingPrivacy;
   has_balance?: boolean;
   wallet_priority?: number;
   review_score?: number;

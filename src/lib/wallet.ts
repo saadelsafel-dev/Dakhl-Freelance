@@ -25,12 +25,14 @@ import type {
   DealStatus,
   DeliveryCheckStatus,
   ExperienceLevel,
+  MessagingPrivacy,
   NotificationRecord,
   NotificationType,
   PortfolioProject,
   TopupRequestRecord,
   WalletRecord,
   WalletSettingsRecord,
+  WorkTypeOption,
 } from "../types/profile";
 
 export const SUPERUSER_EMAIL = "saadelsafel@gmail.com";
@@ -512,12 +514,20 @@ export function mapSingleProject(idFallback: string, entry: unknown): PortfolioP
   if (!imageUrl && !videoDriveUrl) return null;
   const normalizedImage = imageUrl;
   const normalizedVideo = normalizedImage ? null : videoDriveUrl;
+  const isFeatured = typeof obj.is_featured === "boolean" ? obj.is_featured : undefined;
+  const sortOrder =
+    typeof obj.sort_order === "number" && Number.isFinite(obj.sort_order)
+      ? Math.max(0, Math.min(100, Math.trunc(obj.sort_order)))
+      : undefined;
+
   return {
     id,
     title,
     description,
     image_url: normalizedImage,
     video_drive_url: normalizedVideo,
+    ...(isFeatured !== undefined ? { is_featured: isFeatured } : {}),
+    ...(sortOrder !== undefined ? { sort_order: sortOrder } : {}),
   };
 }
 
@@ -549,8 +559,13 @@ export async function fetchProfileSubcollectionProjects(
         createdAtMs: timestampToMillis(d.data().createdAt),
       }))
       .filter((item): item is { project: PortfolioProject; createdAtMs: number } => item.project !== null);
-    items.sort((a, b) => a.createdAtMs - b.createdAtMs);
-    return items.map((item) => item.project).slice(0, 3);
+    items.sort((a, b) => {
+      const orderA = a.project.sort_order ?? Number.MAX_SAFE_INTEGER;
+      const orderB = b.project.sort_order ?? Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.createdAtMs - b.createdAtMs;
+    });
+    return items.map((item) => item.project).slice(0, 6);
   } catch (error: unknown) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -564,22 +579,51 @@ export async function addProfileProject(
   if (!cleanProject) {
     throw new Error("INVALID_PROJECT");
   }
-  const path = `profiles/${profile.id}/projects/${cleanProject.id}`;
+  const normalizedProject: PortfolioProject = {
+    ...cleanProject,
+    is_featured: Boolean(cleanProject.is_featured),
+    sort_order: typeof cleanProject.sort_order === "number" ? cleanProject.sort_order : 0,
+  };
+  const path = `profiles/${profile.id}/projects/${normalizedProject.id}`;
   try {
-    await setDoc(doc(db, "profiles", profile.id, "projects", cleanProject.id), {
-      id: cleanProject.id,
+    await setDoc(doc(db, "profiles", profile.id, "projects", normalizedProject.id), {
+      id: normalizedProject.id,
       ownerId: profile.id,
-      title: cleanProject.title,
-      description: cleanProject.description,
-      image_url: cleanProject.image_url,
-      video_drive_url: cleanProject.video_drive_url,
+      title: normalizedProject.title,
+      description: normalizedProject.description,
+      image_url: normalizedProject.image_url,
+      video_drive_url: normalizedProject.video_drive_url,
+      is_featured: normalizedProject.is_featured,
+      sort_order: normalizedProject.sort_order,
       isPublic: profile.account_type !== "client",
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return cleanProject;
+    return normalizedProject;
   } catch (error: unknown) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateProfileProject(
+  userId: string,
+  project: PortfolioProject,
+): Promise<void> {
+  const cleanProject = mapSingleProject(project.id, project);
+  if (!cleanProject) {
+    throw new Error("INVALID_PROJECT");
+  }
+  const path = `profiles/${userId}/projects/${cleanProject.id}`;
+  try {
+    await updateDoc(doc(db, "profiles", userId, "projects", cleanProject.id), {
+      title: cleanProject.title,
+      description: cleanProject.description,
+      is_featured: Boolean(cleanProject.is_featured),
+      sort_order: typeof cleanProject.sort_order === "number" ? cleanProject.sort_order : 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error: unknown) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -592,9 +636,32 @@ export async function deleteProfileProject(userId: string, projectId: string): P
   }
 }
 
+const VALID_WORK_TYPES: WorkTypeOption[] = ["freelance", "part_time", "full_time"];
+
+function normalizeWorkTypes(raw: unknown): WorkTypeOption[] {
+  if (!Array.isArray(raw)) return ["freelance"];
+  const unique: WorkTypeOption[] = [];
+  for (const item of raw) {
+    if (
+      typeof item === "string" &&
+      (VALID_WORK_TYPES as string[]).includes(item) &&
+      !unique.includes(item as WorkTypeOption)
+    ) {
+      unique.push(item as WorkTypeOption);
+      if (unique.length >= 3) break;
+    }
+  }
+  return unique;
+}
+
+function normalizeMessagingPrivacy(raw: unknown): MessagingPrivacy {
+  return raw === "verified" || raw === "none" ? raw : "everyone";
+}
+
 export async function updateUserProfile(params: {
   userId: string;
   display_name: string;
+  job_title?: string | null;
   avatar_url: string | null;
   cover_url?: string | null;
   governorate: string | null;
@@ -605,6 +672,11 @@ export async function updateUserProfile(params: {
   experience_level: ExperienceLevel;
   skills: string[];
   interests: string[];
+  available_for_work?: boolean;
+  work_types?: WorkTypeOption[];
+  offers_services?: boolean;
+  seeking_work?: boolean;
+  messaging_privacy?: MessagingPrivacy;
 }): Promise<void> {
   const cleanName = params.display_name.trim().slice(0, 80);
   if (cleanName.length < 2) {
@@ -653,6 +725,25 @@ export async function updateUserProfile(params: {
     updatedAt: serverTimestamp(),
   };
 
+  if (params.job_title !== undefined) {
+    payload.job_title = params.job_title?.trim().slice(0, 100) || null;
+  }
+  if (params.available_for_work !== undefined) {
+    payload.available_for_work = Boolean(params.available_for_work);
+  }
+  if (params.work_types !== undefined) {
+    payload.work_types = normalizeWorkTypes(params.work_types);
+  }
+  if (params.offers_services !== undefined) {
+    payload.offers_services = Boolean(params.offers_services);
+  }
+  if (params.seeking_work !== undefined) {
+    payload.seeking_work = Boolean(params.seeking_work);
+  }
+  if (params.messaging_privacy !== undefined) {
+    payload.messaging_privacy = normalizeMessagingPrivacy(params.messaging_privacy);
+  }
+
   if (params.projects !== undefined) {
     payload.projects = mapProjectsArray(params.projects).slice(0, 3);
   }
@@ -674,10 +765,12 @@ export function mapProfileDoc(id: string, data: Record<string, unknown>): DakhlP
     /^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(data.cover_url)
       ? data.cover_url
       : null;
+  const accountType = data.account_type === "client" ? "client" : "freelancer";
   return {
     id: typeof data.id === "string" ? data.id : id,
     username: typeof data.username === "string" ? data.username : "",
     display_name: typeof data.display_name === "string" ? data.display_name : "",
+    job_title: typeof data.job_title === "string" ? data.job_title : null,
     avatar_url: typeof data.avatar_url === "string" ? data.avatar_url : null,
     cover_url: rawCover,
     governorate: typeof data.governorate === "string" ? data.governorate : null,
@@ -691,6 +784,13 @@ export function mapProfileDoc(id: string, data: Record<string, unknown>): DakhlP
     interests: Array.isArray(data.interests)
       ? data.interests.filter((s): s is string => typeof s === "string")
       : [],
+    available_for_work: typeof data.available_for_work === "boolean" ? data.available_for_work : true,
+    work_types: data.work_types !== undefined ? normalizeWorkTypes(data.work_types) : ["freelance"],
+    offers_services:
+      typeof data.offers_services === "boolean" ? data.offers_services : accountType !== "client",
+    seeking_work:
+      typeof data.seeking_work === "boolean" ? data.seeking_work : accountType !== "client",
+    messaging_privacy: normalizeMessagingPrivacy(data.messaging_privacy),
     has_balance: Boolean(data.has_balance),
     wallet_priority:
       typeof data.wallet_priority === "number" && Number.isFinite(data.wallet_priority)
@@ -704,7 +804,7 @@ export function mapProfileDoc(id: string, data: Record<string, unknown>): DakhlP
       typeof data.review_count === "number" && Number.isFinite(data.review_count)
         ? Math.max(0, Math.trunc(data.review_count))
         : 0,
-    account_type: data.account_type === "client" ? "client" : "freelancer",
+    account_type: accountType,
   };
 }
 

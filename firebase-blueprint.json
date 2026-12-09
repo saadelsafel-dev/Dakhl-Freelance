@@ -25,6 +25,11 @@
           "minLength": 2,
           "maxLength": 80
         },
+        "job_title": {
+          "type": "string",
+          "description": "Optional professional headline / job title.",
+          "maxLength": 100
+        },
         "avatar_url": {
           "type": "string",
           "description": "Optional public avatar URL or compact compressed WebP data URL.",
@@ -66,6 +71,27 @@
         "interests": {
           "type": "array",
           "description": "1 to 20 opportunity interests (1-60 chars each)."
+        },
+        "available_for_work": {
+          "type": "boolean",
+          "description": "Whether the member is currently available for work."
+        },
+        "work_types": {
+          "type": "array",
+          "description": "Up to 3 preferred work types (freelance, part_time, full_time)."
+        },
+        "offers_services": {
+          "type": "boolean",
+          "description": "Whether the member offers services to clients."
+        },
+        "seeking_work": {
+          "type": "boolean",
+          "description": "Whether the member is looking for job opportunities."
+        },
+        "messaging_privacy": {
+          "type": "string",
+          "description": "Who can send messages/connection requests.",
+          "enum": ["everyone", "verified", "none"]
         },
         "has_balance": {
           "type": "boolean",
@@ -656,6 +682,12 @@
         "video_drive_url": {
           "type": "string",
           "maxLength": 300
+        },
+        "is_featured": {
+          "type": "boolean"
+        },
+        "sort_order": {
+          "type": "integer"
         },
         "isPublic": {
           "type": "boolean"

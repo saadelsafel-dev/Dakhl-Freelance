@@ -31,7 +31,6 @@ import {
   ExternalLink,
   Eye,
   FileText,
-  FolderKanban,
   Heart,
   House,
   ImagePlus,
@@ -48,6 +47,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Star,
   Trash2,
   Users,
   Video,
@@ -93,6 +93,7 @@ import {
   submitTopupRequest,
   syncProfileBalanceVisibility,
   timestampToMillis,
+  updateProfileProject,
   updateUserProfile,
 } from "./lib/wallet";
 import type {
@@ -104,6 +105,7 @@ import type {
   DealStatus,
   DeliveryCheckStatus,
   ExperienceLevel,
+  MessagingPrivacy,
   NotificationRecord,
   PortfolioProject,
   TopupRequestRecord,
@@ -111,6 +113,7 @@ import type {
   WalletRecord,
   WalletSettingsRecord,
   WalletTransactionRecord,
+  WorkTypeOption,
 } from "./types/profile";
 
 type Section =
@@ -281,7 +284,7 @@ function App({
   const syncedAccountTypeRef = useRef<Record<string, boolean>>({});
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
-  const [previewProfile, setPreviewProfile] = useState<DakhlProfile | null>(null);
+  const [viewedProfile, setViewedProfile] = useState<DakhlProfile | null>(null);
   const [manualCreditTarget, setManualCreditTarget] = useState<DakhlProfile | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
@@ -1039,6 +1042,7 @@ function App({
     !isLocked || target === "wallet" || (target === "messages" && acceptedThreads.length > 0);
 
   const navigateTo = (target: Section) => {
+    setViewedProfile(null);
     if (!canAccessSection(target)) {
       setSection("wallet");
       showToast(
@@ -1047,6 +1051,15 @@ function App({
       return;
     }
     setSection(target);
+  };
+
+  const openMemberProfile = (member: DakhlProfile) => {
+    if (member.id === profile.id) {
+      navigateTo("profile");
+      return;
+    }
+    setViewedProfile(member);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const effectiveActiveChatId = useMemo(() => {
@@ -1481,7 +1494,9 @@ function App({
         </div>
       </header>
 
-      <div className="page-layout">
+      <div
+        className={`page-layout ${effectiveSection === "profile" || viewedProfile ? "page-layout--profile" : ""}`}
+      >
         <aside className="right-sidebar">
           <div className="sidebar-profile">
             <div className="profile-avatar">
@@ -1575,11 +1590,15 @@ function App({
           </button>
         </aside>
 
-        <main className="main-content">
-          <div className="mobile-greeting">
-            <h1>أهلًا، {profile.display_name}</h1>
-          </div>
-          {effectiveSection !== "home" && (
+        <main
+          className={`main-content ${effectiveSection === "profile" || viewedProfile ? "main-content--profile" : ""}`}
+        >
+          {effectiveSection !== "profile" && !viewedProfile && (
+            <div className="mobile-greeting">
+              <h1>أهلًا، {profile.display_name}</h1>
+            </div>
+          )}
+          {effectiveSection !== "home" && effectiveSection !== "profile" && !viewedProfile && (
             <div className="content-heading">
               <div>
                 <h1>
@@ -1593,6 +1612,29 @@ function App({
 
           {!walletReady && !isSuperUser && !isClient ? (
             <div className="empty-state">جارٍ التحقق من حالة المحفظة...</div>
+          ) : viewedProfile ? (
+            <MemberProfilePage
+              member={viewedProfile}
+              currentUserId={profile.id}
+              isSuperUser={isSuperUser}
+              outgoingStatus={outgoingStatusByTarget[viewedProfile.id]}
+              isSaved={saved.includes(viewedProfile.id)}
+              onToggleSave={() =>
+                setSaved((curr) =>
+                  curr.includes(viewedProfile.id)
+                    ? curr.filter((x) => x !== viewedProfile.id)
+                    : [...curr, viewedProfile.id],
+                )
+              }
+              onBack={() => setViewedProfile(null)}
+              onConnect={(member) => openConnection(member)}
+              onOpenMessages={() => {
+                const partnerId = viewedProfile.id;
+                setViewedProfile(null);
+                openChatThread(undefined, partnerId);
+              }}
+              onPreviewImage={(url, title) => setLightboxImage({ url, title })}
+            />
           ) : isLocked && effectiveSection === "wallet" ? (
             <WalletContent
               isLocked
@@ -1620,7 +1662,7 @@ function App({
                   setSection={navigateTo}
                   onConnect={(member) => openConnection(member)}
                   onOpenMessages={(partnerId?: string) => openChatThread(undefined, partnerId)}
-                  onPreviewProfile={setPreviewProfile}
+                  onPreviewProfile={openMemberProfile}
                   saved={saved}
                   setSaved={setSaved}
                   onPublish={openPublish}
@@ -1638,7 +1680,7 @@ function App({
                   outgoingStatusByTarget={outgoingStatusByTarget}
                   onConnect={(member) => openConnection(member)}
                   onOpenMessages={(partnerId?: string) => openChatThread(undefined, partnerId)}
-                  onPreviewProfile={setPreviewProfile}
+                  onPreviewProfile={openMemberProfile}
                   saved={saved}
                   setSaved={setSaved}
                   hasMore={directoryHasMore}
@@ -1680,7 +1722,7 @@ function App({
                   setSaved={setSaved}
                   onConnect={(member) => openConnection(member)}
                   onOpenMessages={(partnerId?: string) => openChatThread(undefined, partnerId)}
-                  onPreviewProfile={setPreviewProfile}
+                  onPreviewProfile={openMemberProfile}
                   onOpenManualCredit={setManualCreditTarget}
                   hasMore={directoryHasMore}
                   loadingMore={directoryLoading}
@@ -1721,6 +1763,7 @@ function App({
               {effectiveSection === "profile" && (
                 <ProfileContent
                   profile={profile}
+                  onBack={() => navigateTo("home")}
                   onPreviewImage={(url, title) => setLightboxImage({ url, title })}
                   onNotify={showToast}
                   onFatalError={setFatalError}
@@ -1985,26 +2028,6 @@ function App({
             </div>
           </section>
         </div>
-      )}
-
-      {previewProfile && (
-        <ProfilePreviewDialog
-          member={previewProfile}
-          currentUserId={profile.id}
-          isSuperUser={isSuperUser}
-          outgoingStatus={outgoingStatusByTarget[previewProfile.id]}
-          onClose={() => setPreviewProfile(null)}
-          onConnect={(member) => {
-            setPreviewProfile(null);
-            openConnection(member);
-          }}
-          onOpenMessages={() => {
-            const partnerId = previewProfile.id;
-            setPreviewProfile(null);
-            openChatThread(undefined, partnerId);
-          }}
-          onPreviewImage={(url, title) => setLightboxImage({ url, title })}
-        />
       )}
 
       {toast && (
@@ -2309,7 +2332,7 @@ function MemberDirectoryCard({
         <h3>{member.display_name}</h3>
       </div>
       <p className="person-role">
-        @{member.username} · {experienceLabel(member.experience_level)}
+        @{member.username} · {member.job_title || experienceLabel(member.experience_level)}
       </p>
       <div className="person-location">
         <MapPin size={14} />
@@ -2485,7 +2508,7 @@ function AssignContent({
                 <h3>{member.display_name}</h3>
               </div>
               <p className="person-role">
-                @{member.username} · {experienceLabel(member.experience_level)}
+                @{member.username} · {member.job_title || experienceLabel(member.experience_level)}
               </p>
               <div className="person-location">
                 <MapPin size={14} />
@@ -4232,41 +4255,6 @@ function ManualCreditDialog({
   );
 }
 
-const profileSkillSuggestions = [
-  "تصميم جرافيك",
-  "تصميم UI/UX",
-  "كتابة المحتوى",
-  "التسويق الرقمي",
-  "إدارة وسائل التواصل",
-  "البرمجة",
-  "تطوير الويب",
-  "إدخال البيانات",
-  "الترجمة",
-  "التصوير",
-  "المونتاج",
-  "خدمة العملاء",
-];
-
-const profileInterestOptions = [
-  "تصميم",
-  "برمجة",
-  "تسويق",
-  "إدخال بيانات",
-  "كتابة ومحتوى",
-  "ترجمة",
-  "تصوير ومونتاج",
-  "خدمة عملاء",
-  "تعليم وتدريب",
-  "أعمال إدارية",
-];
-
-const profileExperienceOptions: { value: ExperienceLevel; label: string }[] = [
-  { value: "beginner", label: "مبتدئ" },
-  { value: "intermediate", label: "متوسط" },
-  { value: "professional", label: "محترف" },
-  { value: "no_experience", label: "لا أملك خبرة بعد" },
-];
-
 function BioTextWithLinks({ text }: { text: string }) {
   const segments = extractTextSegmentsWithLinks(text);
   return (
@@ -4290,127 +4278,575 @@ function BioTextWithLinks({ text }: { text: string }) {
   );
 }
 
-function ProjectCard({
-  project,
+const WORK_TYPE_OPTIONS: { value: WorkTypeOption; label: string }[] = [
+  { value: "freelance", label: "فريلانس" },
+  { value: "part_time", label: "دوام جزئي" },
+  { value: "full_time", label: "دوام كامل" },
+];
+
+const MESSAGING_PRIVACY_OPTIONS: { value: MessagingPrivacy; label: string }[] = [
+  { value: "everyone", label: "الجميع" },
+  { value: "verified", label: "الموثقون فقط" },
+  { value: "none", label: "بموافقتي" },
+];
+
+const TILE_PALETTES = [
+  { bg: "#173D31", fg: "#F2F3ED" },
+  { bg: "#BCEB78", fg: "#173D31" },
+  { bg: "#F2F3ED", fg: "#173D31" },
+];
+
+function privacyLabel(value: MessagingPrivacy | undefined): string {
+  return MESSAGING_PRIVACY_OPTIONS.find((item) => item.value === value)?.label ?? "الجميع";
+}
+
+function computeProfileStrength(input: {
+  displayName: string;
+  jobTitle: string;
+  city: string;
+  bio: string;
+  skillsCount: number;
+  projectsCount: number;
+  hasAvatar: boolean;
+  hasCover: boolean;
+}): { percent: number; hint: string } {
+  let score = 20;
+  if (input.displayName.trim().length >= 2) score += 10;
+  if (input.jobTitle.trim().length >= 2) score += 15;
+  if (input.city.trim().length >= 2) score += 10;
+  if (input.bio.trim().length >= 15) score += 15;
+  if (input.skillsCount >= 3) score += 10;
+  else if (input.skillsCount >= 1) score += 5;
+
+  const projectPoints = Math.min(3, input.projectsCount) * 7;
+  score += Math.min(20, projectPoints);
+  if (input.hasAvatar || input.hasCover) {
+    score = Math.min(100, score + 5);
+  }
+  const percent = Math.min(100, score);
+
+  if (input.projectsCount < 3) {
+    return {
+      percent,
+      hint: "أضف 3 أعمال علشان توصل لـ 90% وتظهر أعلى في البحث.",
+    };
+  }
+  if (percent < 90) {
+    return {
+      percent,
+      hint: "كمّل المسمى الوظيفي والنبذة والمهارات علشان توصل لأعلى ظهور في البحث.",
+    };
+  }
+  return {
+    percent,
+    hint: "بروفايلك مكتمل وقوي وجاهز يجذب العملاء.",
+  };
+}
+
+function ProfileVisitorView({
+  member,
+  projects,
+  currentUserId,
+  isSuperUser,
+  isOwnPreview = false,
+  outgoingStatus,
+  isSaved = false,
+  onToggleSave,
+  onBack,
+  onConnect,
+  onOpenMessages,
   onPreviewImage,
-  onDelete,
-  deleteDisabled = false,
 }: {
-  project: PortfolioProject;
+  member: DakhlProfile;
+  projects: PortfolioProject[];
+  currentUserId: string;
+  isSuperUser: boolean;
+  isOwnPreview?: boolean;
+  outgoingStatus?: ConnectionRequestStatus;
+  isSaved?: boolean;
+  onToggleSave?: () => void;
+  onBack: () => void;
+  onConnect?: (member: DakhlProfile) => void;
+  onOpenMessages?: () => void;
   onPreviewImage: (url: string, title: string) => void;
-  onDelete?: () => void;
-  deleteDisabled?: boolean;
 }) {
-  return (
-    <article
-      style={{
-        border: "1px solid var(--line)",
-        borderRadius: 10,
-        background: "#fff",
-        overflow: "hidden",
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      {project.image_url && (
-        <button
-          type="button"
-          onClick={() => onPreviewImage(project.image_url!, project.title)}
-          style={{
-            border: 0,
-            padding: 0,
-            background: "#f2f4f1",
-            width: "100%",
-            aspectRatio: "16 / 10",
-            overflow: "hidden",
-          }}
-          aria-label={`عرض صورة ${project.title}`}
-        >
-          <img
-            src={project.image_url}
-            alt={project.title}
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-          />
+  const isSelf = member.id === currentUserId;
+  const location = [member.city, member.governorate].filter(Boolean).join("، ") || "غير محدد";
+  const jobTitle = member.job_title?.trim() || experienceLabel(member.experience_level);
+  const available = member.available_for_work !== false;
+  const workTypes: WorkTypeOption[] =
+    member.work_types && member.work_types.length > 0 ? member.work_types : ["freelance"];
+  const offersServices = member.offers_services !== false;
+  const seekingWork = member.seeking_work !== false;
+  const featuredCount = projects.filter((p) => p.is_featured).length;
+  const sortedProjects = [...projects].sort((a, b) => {
+    const featDiff = Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured));
+    if (featDiff !== 0) return featDiff;
+    return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+  });
+
+  const renderPrimaryAction = (compact = false) => {
+    if (isOwnPreview) {
+      return (
+        <button type="button" className="dp-ed dp-lime" onClick={onBack}>
+          <Pencil size={15} />
+          {compact ? "تعديل" : "العودة للتعديل"}
         </button>
-      )}
-      {project.video_drive_url && (
-        <div
-          style={{
-            position: "relative",
-            width: "100%",
-            aspectRatio: "16 / 9",
-            background: "#111a16",
-            borderBottom: "1px solid var(--line)",
-          }}
-        >
-          <iframe
-            src={project.video_drive_url}
-            title={project.title}
-            allow="autoplay; fullscreen"
-            sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
-            referrerPolicy="no-referrer"
-            style={{ width: "100%", height: "100%", border: 0, display: "block" }}
-          />
+      );
+    }
+    if (isSuperUser || isSelf) return null;
+    if (outgoingStatus === "accepted") {
+      return (
+        <button type="button" className="dp-ed dp-lime" onClick={onOpenMessages}>
+          <MessageCircle size={15} />
+          فتح المحادثات
+        </button>
+      );
+    }
+    if (outgoingStatus === "pending") {
+      return (
+        <span className="dp-ed" style={{ cursor: "default" }}>
+          تم إرسال الطلب
+        </span>
+      );
+    }
+    return (
+      <button type="button" className="dp-ed dp-lime" onClick={() => onConnect?.(member)}>
+        تواصل مع {member.display_name}
+        <ArrowLeft size={15} />
+      </button>
+    );
+  };
+
+  return (
+    <div className="dp-shell" dir="rtl">
+      <div className="dp-topbar">
+        <div className="dp-topbar-start">
+          <button
+            type="button"
+            className="dp-back-circle"
+            onClick={onBack}
+            aria-label="رجوع"
+          >
+            <ArrowRight size={20} />
+          </button>
+          <span className="dp-topbar-brand">
+            DAKHL<span className="dp-topbar-brand-dot">.</span>
+          </span>
+          <span className="dp-sub" style={{ fontWeight: 400 }}>
+            {isOwnPreview ? "معاينة البروفايل كزائر" : `@${member.username} · ${jobTitle}`}
+          </span>
         </div>
-      )}
-      <div style={{ padding: "12px 14px", display: "grid", gap: 6, flex: 1 }}>
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
-          <strong style={{ fontSize: 13, color: "var(--ink)" }}>{project.title}</strong>
-          {onDelete && (
+        <div className="dp-topbar-actions">
+          {!isOwnPreview && !isSelf && onToggleSave && (
             <button
               type="button"
-              className="cancel-button"
-              disabled={deleteDisabled}
-              onClick={onDelete}
-              style={{ padding: "4px 8px", fontSize: 10, color: "#8d5149" }}
-              aria-label={`حذف مشروع ${project.title}`}
+              className="dp-ed dp-outline"
+              onClick={onToggleSave}
+              aria-label={isSaved ? "إزالة من المحفوظات" : "حفظ البروفايل"}
             >
-              <Trash2 size={13} />
+              <Heart size={16} fill={isSaved ? "#be786d" : "none"} color={isSaved ? "#be786d" : "#173D31"} />
+              {isSaved ? "محفوظ" : "حفظ"}
             </button>
           )}
+          {renderPrimaryAction(false)}
         </div>
-        {project.description && (
-          <p style={{ margin: 0, fontSize: 11, color: "var(--muted)", lineHeight: 1.7 }}>
-            {project.description}
-          </p>
-        )}
       </div>
-    </article>
+
+      <div className="dp-mobile-header">
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <button
+            type="button"
+            className="dp-back-circle dp-white"
+            onClick={onBack}
+            aria-label="رجوع"
+          >
+            <ArrowRight size={20} />
+          </button>
+          <div style={{ minWidth: 0 }}>
+            <b style={{ fontSize: 18, fontWeight: 800, display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {member.display_name}
+            </b>
+            <span className="dp-sub" style={{ fontWeight: 400 }}>
+              {isOwnPreview ? "معاينة كزائر" : `@${member.username}`}
+            </span>
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {renderPrimaryAction(true)}
+        </div>
+      </div>
+
+      <div className="dp-grid">
+        <div className="dp-main-col">
+          <div className="dp-card dp-ord-1">
+            <div className="dp-cover">
+              {member.cover_url && (
+                <img
+                  src={member.cover_url}
+                  alt={`غلاف ${member.display_name}`}
+                  className="dp-cover-img"
+                  onClick={() => onPreviewImage(member.cover_url!, `غلاف ${member.display_name}`)}
+                  style={{ cursor: "pointer" }}
+                />
+              )}
+              {available && (
+                <div className="dp-cover-actions">
+                  <span className="dp-avail-badge">
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        background: "#173D31",
+                        display: "inline-block",
+                      }}
+                    />
+                    متاح للعمل
+                  </span>
+                </div>
+              )}
+              <div className="dp-avatar">
+                {member.avatar_url ? (
+                  <img
+                    src={member.avatar_url}
+                    alt={member.display_name}
+                    onClick={() => onPreviewImage(member.avatar_url!, member.display_name)}
+                    style={{ cursor: "pointer" }}
+                  />
+                ) : (
+                  getInitials(member.display_name)
+                )}
+              </div>
+            </div>
+            <div style={{ height: 24 }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div className="dp-h" style={{ flexWrap: "wrap" }}>
+                <b style={{ fontSize: 22, fontWeight: 800 }}>{member.display_name}</b>
+                {(member.review_count ?? 0) > 0 && (
+                  <span className="dp-sub" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <Star size={14} fill="#173D31" color="#173D31" />
+                    {(member.review_score ?? 0).toFixed(1)} ({formatArabicNumber(member.review_count ?? 0)})
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#173D31" }}>{jobTitle}</div>
+              <div className="dp-sub" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <MapPin size={14} /> {location}
+                </span>
+                <span>·</span>
+                <span>@{member.username}</span>
+              </div>
+              {member.portfolio_url && (
+                <div style={{ marginTop: 8 }}>
+                  <a
+                    href={member.portfolio_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="dp-ed"
+                    style={{ textDecoration: "none" }}
+                  >
+                    <Link2 size={15} />
+                    رابط الأعمال / البورتفوليو
+                    <ExternalLink size={14} />
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-4">
+            <div className="dp-h">
+              <b>نبذة عني</b>
+            </div>
+            {member.bio ? (
+              <div style={{ fontSize: 15, lineHeight: 1.75, color: "#173D31" }}>
+                <BioTextWithLinks text={member.bio} />
+              </div>
+            ) : (
+              <span className="dp-sub" style={{ fontWeight: 400 }}>
+                لم تُضف نبذة بعد.
+              </span>
+            )}
+          </div>
+
+          <div className="dp-card dp-ord-5">
+            <div className="dp-h">
+              <b>المهارات</b>
+              <span className="dp-sub">{formatArabicNumber(member.skills.length)}</span>
+            </div>
+            {member.skills.length > 0 ? (
+              <div className="dp-chip-wrap">
+                {member.skills.map((skill) => (
+                  <span key={skill} className="dp-chip dp-chip-static">
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="dp-sub" style={{ fontWeight: 400 }}>
+                لم تُضف مهارات بعد.
+              </span>
+            )}
+          </div>
+
+          <div className="dp-card dp-ord-6">
+            <div className="dp-h">
+              <b>أعمال مختارة</b>
+              <span className="dp-sub">
+                {featuredCount > 0
+                  ? `المميّز ${formatArabicNumber(featuredCount)} · الإجمالي ${formatArabicNumber(sortedProjects.length)}`
+                  : `${formatArabicNumber(sortedProjects.length)} أعمال`}
+              </span>
+            </div>
+            {sortedProjects.length > 0 ? (
+              <div className="dp-visitor-works-grid">
+                {sortedProjects.map((proj) => (
+                  <article
+                    key={proj.id}
+                    className={`dp-work-card ${proj.is_featured ? "featured" : ""}`}
+                  >
+                    {proj.image_url && (
+                      <button
+                        type="button"
+                        className="dp-work-media"
+                        onClick={() => onPreviewImage(proj.image_url!, proj.title)}
+                        aria-label={`عرض ${proj.title}`}
+                      >
+                        <img src={proj.image_url} alt={proj.title} />
+                      </button>
+                    )}
+                    {proj.video_drive_url && (
+                      <div className="dp-work-media" style={{ aspectRatio: "16 / 9" }}>
+                        <iframe
+                          src={proj.video_drive_url}
+                          title={proj.title}
+                          allow="autoplay; fullscreen"
+                          sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+                          referrerPolicy="no-referrer"
+                          style={{ width: "100%", height: "100%", border: 0, display: "block" }}
+                        />
+                      </div>
+                    )}
+                    {proj.is_featured && (
+                      <span
+                        className="dp-star on"
+                        aria-label="عمل مميّز"
+                        style={{ pointerEvents: "none" }}
+                      >
+                        <Star size={17} fill="#173D31" color="#173D31" />
+                      </span>
+                    )}
+                    <div className="dp-work-body">
+                      <strong>{proj.title}</strong>
+                      {proj.description && <p>{proj.description}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <span className="dp-sub" style={{ fontWeight: 400 }}>
+                لم تُضف أعمال بعد.
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="dp-side-col">
+          <div className="dp-card dp-ord-3">
+            <div className="dp-row">
+              <div>
+                <b>متاح للعمل</b>
+                <p>{available ? "متاح لاستقبال مشاريع جديدة الآن" : "غير متاح حاليًا لمشاريع جديدة"}</p>
+              </div>
+              <span
+                className="dp-ed"
+                style={{
+                  background: available ? "#BCEB78" : "#F2F3ED",
+                  minHeight: 34,
+                  padding: "0 14px",
+                  cursor: "default",
+                }}
+              >
+                {available ? "متاح" : "مشغول"}
+              </span>
+            </div>
+            <div className="dp-opt-wrap">
+              {WORK_TYPE_OPTIONS.map((opt) => (
+                <span
+                  key={opt.value}
+                  className={`dp-opt ${workTypes.includes(opt.value) ? "on" : ""}`}
+                  style={{ display: "inline-flex", alignItems: "center", cursor: "default" }}
+                >
+                  {opt.label}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-7">
+            <div className="dp-h">
+              <b>الأدوار</b>
+            </div>
+            <div className="dp-row">
+              <div>
+                <b>بقدّم خدمات</b>
+                <p>العملاء يقدروا يوظّفوك</p>
+              </div>
+              <span className="dp-sub">{offersServices ? "مفعّل" : "غير مفعّل"}</span>
+            </div>
+            <div className="dp-row">
+              <div>
+                <b>بدوّر على شغل</b>
+                <p>نفس البروفايل بدون تكرار</p>
+              </div>
+              <span className="dp-sub">{seekingWork ? "مفعّل" : "غير مفعّل"}</span>
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-8">
+            <div className="dp-h">
+              <b>الخصوصية والتواصل</b>
+            </div>
+            <div className="dp-row">
+              <div>
+                <b>مين يقدر يراسلني</b>
+                <p>بيانات التواصل مخفية لحد ما ترد</p>
+              </div>
+              <span className="dp-ed" style={{ cursor: "default" }}>
+                {privacyLabel(member.messaging_privacy)}
+              </span>
+            </div>
+            {!isOwnPreview && !isSuperUser && !isSelf && (
+              <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
+                {renderPrimaryAction(false)}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MemberProfilePage({
+  member,
+  currentUserId,
+  isSuperUser,
+  outgoingStatus,
+  isSaved,
+  onToggleSave,
+  onBack,
+  onConnect,
+  onOpenMessages,
+  onPreviewImage,
+}: {
+  member: DakhlProfile;
+  currentUserId: string;
+  isSuperUser: boolean;
+  outgoingStatus?: ConnectionRequestStatus;
+  isSaved: boolean;
+  onToggleSave: () => void;
+  onBack: () => void;
+  onConnect: (member: DakhlProfile) => void;
+  onOpenMessages: () => void;
+  onPreviewImage: (url: string, title: string) => void;
+}) {
+  const isSelf = member.id === currentUserId;
+  const [subcollectionProjects, setSubcollectionProjects] = useState<PortfolioProject[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSubcollectionProjects([]);
+    void fetchProfileSubcollectionProjects(member.id, isSelf || isSuperUser)
+      .then((items) => {
+        if (!cancelled) setSubcollectionProjects(items);
+      })
+      .catch((error: unknown) => {
+        console.error("Failed loading member subcollection projects:", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [member.id, isSelf, isSuperUser]);
+
+  const projects = useMemo(() => {
+    const byId = new Map<string, PortfolioProject>();
+    for (const item of member.projects ?? []) byId.set(item.id, item);
+    for (const item of subcollectionProjects) byId.set(item.id, item);
+    return Array.from(byId.values()).slice(0, 6);
+  }, [member.projects, subcollectionProjects]);
+
+  return (
+    <ProfileVisitorView
+      member={member}
+      projects={projects}
+      currentUserId={currentUserId}
+      isSuperUser={isSuperUser}
+      isOwnPreview={false}
+      outgoingStatus={outgoingStatus}
+      isSaved={isSaved}
+      onToggleSave={onToggleSave}
+      onBack={onBack}
+      onConnect={onConnect}
+      onOpenMessages={onOpenMessages}
+      onPreviewImage={onPreviewImage}
+    />
   );
 }
 
 function ProfileContent({
   profile,
+  onBack,
   onPreviewImage,
   onNotify,
   onFatalError,
 }: {
   profile: DakhlProfile;
+  onBack: () => void;
   onPreviewImage: (url: string, title: string) => void;
   onNotify: (message: string) => void;
   onFatalError: (error: Error) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [addingProject, setAddingProject] = useState(false);
+  const draftStorageKey = `dakhl_profile_draft_v1_${profile.id}`;
+  const [previewingVisitor, setPreviewingVisitor] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState("");
+  const [statusLabel, setStatusLabel] = useState("اتحفظت كمسودة دلوقتي");
 
   const [displayName, setDisplayName] = useState(profile.display_name);
+  const [jobTitle, setJobTitle] = useState(profile.job_title ?? "");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatar_url);
   const [coverUrl, setCoverUrl] = useState<string | null>(profile.cover_url ?? null);
-  const [governorate, setGovernorate] = useState(profile.governorate ?? "");
-  const [city, setCity] = useState(profile.city ?? "");
-  const [bio, setBio] = useState(profile.bio ?? "");
-  const [portfolioUrl, setPortfolioUrl] = useState(profile.portfolio_url ?? "");
-  const [experienceLevel, setExperienceLevel] = useState<ExperienceLevel>(
-    profile.experience_level ?? "no_experience",
+  const [city, setCity] = useState(
+    [profile.city, profile.governorate].filter(Boolean).join("، "),
   );
+  const [bio, setBio] = useState(profile.bio ?? "");
   const [skills, setSkills] = useState<string[]>(profile.skills);
   const [customSkill, setCustomSkill] = useState("");
-  const [interests, setInterests] = useState<string[]>(profile.interests);
+  const [availableForWork, setAvailableForWork] = useState(profile.available_for_work !== false);
+  const [workTypes, setWorkTypes] = useState<WorkTypeOption[]>(
+    profile.work_types && profile.work_types.length > 0 ? profile.work_types : ["freelance"],
+  );
+  const [offersServices, setOffersServices] = useState(
+    profile.offers_services ?? profile.account_type !== "client",
+  );
+  const [seekingWork, setSeekingWork] = useState(
+    profile.seeking_work ?? profile.account_type !== "client",
+  );
+  const [messagingPrivacy, setMessagingPrivacy] = useState<MessagingPrivacy>(
+    profile.messaging_privacy ?? "everyone",
+  );
+
   const [subcollectionProjects, setSubcollectionProjects] = useState<PortfolioProject[]>([]);
   const [projects, setProjects] = useState<PortfolioProject[]>(profile.projects ?? []);
   const deletedEditIdsRef = useRef<Set<string>>(new Set());
+  const draftRestoredRef = useRef(false);
+
+  const [workModalOpen, setWorkModalOpen] = useState(false);
+  const [selectedWorkForDetail, setSelectedWorkForDetail] = useState<PortfolioProject | null>(null);
+  const [draggedProjId, setDraggedProjId] = useState<string | null>(null);
 
   const [projMediaType, setProjMediaType] = useState<"image" | "video">("image");
   const [projTitle, setProjTitle] = useState("");
@@ -4435,7 +4871,7 @@ function ProfileContent({
               byId.set(item.id, item);
             }
           }
-          return Array.from(byId.values()).slice(0, 3);
+          return Array.from(byId.values()).slice(0, 6);
         });
       })
       .catch((error: unknown) => {
@@ -4447,39 +4883,47 @@ function ProfileContent({
   }, [profile.id]);
 
   const legacyProjects = useMemo(() => profile.projects ?? [], [profile.projects]);
-  const savedProjects = useMemo(() => {
-    const byId = new Map<string, PortfolioProject>();
-    for (const item of legacyProjects) byId.set(item.id, item);
-    for (const item of subcollectionProjects) byId.set(item.id, item);
-    return Array.from(byId.values()).slice(0, 3);
-  }, [legacyProjects, subcollectionProjects]);
   const subcollectionProjectIds = useMemo(
     () => new Set(subcollectionProjects.map((item) => item.id)),
     [subcollectionProjects],
   );
 
   useEffect(() => {
-    if (!editing && !addingProject) {
-      deletedEditIdsRef.current.clear();
-      setDisplayName(profile.display_name);
-      setAvatarUrl(profile.avatar_url);
-      setCoverUrl(profile.cover_url ?? null);
-      setGovernorate(profile.governorate ?? "");
-      setCity(profile.city ?? "");
-      setBio(profile.bio ?? "");
-      setPortfolioUrl(profile.portfolio_url ?? "");
-      setExperienceLevel(profile.experience_level ?? "no_experience");
-      setSkills(profile.skills);
-      setInterests(profile.interests);
-      setProjects(savedProjects);
+    if (draftRestoredRef.current) return;
+    draftRestoredRef.current = true;
+    try {
+      const rawDraft = window.localStorage.getItem(draftStorageKey);
+      if (!rawDraft) {
+        setStatusLabel(profile.profile_completed ? "بروفايلك منشور" : "اتحفظت كمسودة دلوقتي");
+        return;
+      }
+      const parsed = JSON.parse(rawDraft) as Partial<{
+        displayName: string;
+        jobTitle: string;
+        city: string;
+        bio: string;
+        skills: string[];
+        availableForWork: boolean;
+        workTypes: WorkTypeOption[];
+        offersServices: boolean;
+        seekingWork: boolean;
+        messagingPrivacy: MessagingPrivacy;
+      }>;
+      if (typeof parsed.displayName === "string") setDisplayName(parsed.displayName);
+      if (typeof parsed.jobTitle === "string") setJobTitle(parsed.jobTitle);
+      if (typeof parsed.city === "string") setCity(parsed.city);
+      if (typeof parsed.bio === "string") setBio(parsed.bio);
+      if (Array.isArray(parsed.skills)) setSkills(parsed.skills.filter((s) => typeof s === "string"));
+      if (typeof parsed.availableForWork === "boolean") setAvailableForWork(parsed.availableForWork);
+      if (Array.isArray(parsed.workTypes)) setWorkTypes(parsed.workTypes);
+      if (typeof parsed.offersServices === "boolean") setOffersServices(parsed.offersServices);
+      if (typeof parsed.seekingWork === "boolean") setSeekingWork(parsed.seekingWork);
+      if (parsed.messagingPrivacy) setMessagingPrivacy(parsed.messagingPrivacy);
+      setStatusLabel("اتحفظت كمسودة دلوقتي");
+    } catch {
+      setStatusLabel("بروفايلك منشور");
     }
-  }, [profile, editing, addingProject, savedProjects]);
-
-  const location = [profile.city, profile.governorate].filter(Boolean).join("، ");
-  const accountLabel =
-    profile.account_type === "client" ? "صاحب مشروع (عميل)" : "مستقل (فريلانسر)";
-  const activeCover = editing ? coverUrl : (profile.cover_url ?? null);
-  const activeAvatar = editing ? avatarUrl : profile.avatar_url;
+  }, [draftStorageKey, profile.profile_completed]);
 
   function resetProjectDraft() {
     setProjMediaType("image");
@@ -4488,106 +4932,6 @@ function ProfileContent({
     setProjImageUrl(null);
     setProjVideoUrl("");
     setProjError("");
-  }
-
-  async function saveQuickProfileMedia(nextAvatar: string | null, nextCover: string | null, notice: string) {
-    await updateUserProfile({
-      userId: profile.id,
-      display_name: profile.display_name,
-      avatar_url: nextAvatar,
-      cover_url: nextCover,
-      governorate: profile.governorate,
-      city: profile.city,
-      bio: profile.bio,
-      portfolio_url: profile.portfolio_url ?? null,
-      experience_level: profile.experience_level ?? "no_experience",
-      skills: profile.skills,
-      interests: profile.interests,
-    });
-    onNotify(notice);
-  }
-
-  async function handleAvatarChange(event: ChangeEvent<HTMLInputElement>, saveImmediately = false) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    if (!file.type.startsWith("image/") || file.size > 8 * 1024 * 1024) {
-      const msg = "اختر صورة صالحة بحجم لا يتجاوز ٨ ميجابايت.";
-      if (saveImmediately) onNotify(msg);
-      else setEditError(msg);
-      return;
-    }
-    setMediaBusy("avatar");
-    try {
-      const webpUrl = await convertImageToWebpDataUrl(file, {
-        maxSide: 220,
-        maxLength: AVATAR_WEBP_MAX_LENGTH,
-      });
-      setAvatarUrl(webpUrl);
-      setEditError("");
-      if (saveImmediately) {
-        await saveQuickProfileMedia(webpUrl, profile.cover_url ?? null, "تم تحديث الصورة الشخصية.");
-      }
-    } catch (error: unknown) {
-      const msg = "تعذر معالجة الصورة المختارة. جرّب صورة أخرى.";
-      if (saveImmediately && error instanceof Error && error.message !== "IMAGE_TOO_LARGE" && error.message !== "INVALID_IMAGE") {
-        onFatalError(error);
-      } else if (saveImmediately) {
-        onNotify(msg);
-      } else {
-        setEditError(msg);
-      }
-    } finally {
-      setMediaBusy(null);
-    }
-  }
-
-  async function handleCoverChange(event: ChangeEvent<HTMLInputElement>, saveImmediately = false) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) {
-      const msg = "اختر صورة غلاف صالحة بحجم لا يتجاوز ١٠ ميجابايت.";
-      if (saveImmediately) onNotify(msg);
-      else setEditError(msg);
-      return;
-    }
-    setMediaBusy("cover");
-    try {
-      const webpUrl = await convertImageToWebpDataUrl(file, {
-        maxSide: 1000,
-        maxLength: COVER_WEBP_MAX_LENGTH,
-      });
-      setCoverUrl(webpUrl);
-      setEditError("");
-      if (saveImmediately) {
-        await saveQuickProfileMedia(profile.avatar_url, webpUrl, "تم تحديث صورة الغلاف.");
-      }
-    } catch (error: unknown) {
-      const msg = "تعذر معالجة صورة الغلاف. جرّب صورة أخرى.";
-      if (saveImmediately && error instanceof Error && error.message !== "IMAGE_TOO_LARGE" && error.message !== "INVALID_IMAGE") {
-        onFatalError(error);
-      } else if (saveImmediately) {
-        onNotify(msg);
-      } else {
-        setEditError(msg);
-      }
-    } finally {
-      setMediaBusy(null);
-    }
-  }
-
-  async function handleRemoveCover(saveImmediately = false) {
-    setCoverUrl(null);
-    if (!saveImmediately) return;
-    setMediaBusy("cover");
-    try {
-      await saveQuickProfileMedia(profile.avatar_url, null, "تمت إزالة صورة الغلاف.");
-    } catch (error: unknown) {
-      if (error instanceof Error) onFatalError(error);
-    } finally {
-      setMediaBusy(null);
-    }
   }
 
   function formatProfileSaveError(error: unknown, fallback: string): string {
@@ -4613,6 +4957,56 @@ function ProfileContent({
       return "تعذر التحقق من صلاحية الحفظ أو صيغة البيانات. حاول مرة أخرى.";
     }
     return fallback;
+  }
+
+  async function handleAvatarChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 8 * 1024 * 1024) {
+      setEditError("اختر صورة صالحة بحجم لا يتجاوز ٨ ميجابايت.");
+      return;
+    }
+    setMediaBusy("avatar");
+    try {
+      const webpUrl = await convertImageToWebpDataUrl(file, {
+        maxSide: 220,
+        maxLength: AVATAR_WEBP_MAX_LENGTH,
+      });
+      setAvatarUrl(webpUrl);
+      setEditError("");
+      setStatusLabel("تعديلات غير منشورة");
+      onNotify("تم تحديث الصورة. اضغط «نشر» لحفظها على بروفايلك.");
+    } catch {
+      setEditError("تعذر معالجة الصورة المختارة. جرّب صورة أخرى.");
+    } finally {
+      setMediaBusy(null);
+    }
+  }
+
+  async function handleCoverChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) {
+      setEditError("اختر صورة غلاف صالحة بحجم لا يتجاوز ١٠ ميجابايت.");
+      return;
+    }
+    setMediaBusy("cover");
+    try {
+      const webpUrl = await convertImageToWebpDataUrl(file, {
+        maxSide: 1000,
+        maxLength: COVER_WEBP_MAX_LENGTH,
+      });
+      setCoverUrl(webpUrl);
+      setEditError("");
+      setStatusLabel("تعديلات غير منشورة");
+      onNotify("تم تحديث الغلاف. اضغط «نشر» لحفظه على بروفايلك.");
+    } catch {
+      setEditError("تعذر معالجة صورة الغلاف. جرّب صورة أخرى.");
+    } finally {
+      setMediaBusy(null);
+    }
   }
 
   async function handleProjectImageChange(event: ChangeEvent<HTMLInputElement>) {
@@ -4648,13 +5042,14 @@ function ProfileContent({
   function buildValidatedDraftProject(): PortfolioProject | null {
     const cleanTitle = projTitle.trim().slice(0, 80);
     if (cleanTitle.length < 2) {
-      setProjError("اكتب عنوانًا للمشروع (حرفان على الأقل).");
+      setProjError("اكتب عنوانًا للعمل (حرفان على الأقل).");
       return null;
     }
 
+    const featuredNow = projects.filter((p) => p.is_featured).length;
     if (projMediaType === "image") {
       if (!projImageUrl) {
-        setProjError("اختر صورة للمشروع أولًا.");
+        setProjError("اختر صورة للعمل أولًا.");
         return null;
       }
       return {
@@ -4663,6 +5058,8 @@ function ProfileContent({
         description: projDesc.trim().slice(0, 300) || null,
         image_url: projImageUrl,
         video_drive_url: null,
+        is_featured: featuredNow < 3,
+        sort_order: projects.length,
       };
     }
 
@@ -4678,121 +5075,151 @@ function ProfileContent({
       description: projDesc.trim().slice(0, 300) || null,
       image_url: null,
       video_drive_url: parsedDriveUrl,
+      is_featured: featuredNow < 3,
+      sort_order: projects.length,
     };
   }
 
-  async function handleAddStandaloneProject() {
-    if (savedProjects.length >= 3) {
-      setProjError("يمكنك إضافة ٣ مشاريع بحد أقصى.");
+  async function handleConfirmAddWork() {
+    if (projects.length >= 6) {
+      setProjError("الحد الأقصى للأعمال هو ٦ أعمال.");
       return;
     }
-    const newProject = buildValidatedDraftProject();
-    if (!newProject) return;
-
-    setProjBusy(true);
-    setProjError("");
-    try {
-      const created = await addProfileProject(profile, newProject);
-      setSubcollectionProjects((curr) =>
-        [...curr.filter((item) => item.id !== created.id), created].slice(0, 3),
-      );
-      resetProjectDraft();
-      setAddingProject(false);
-      onNotify("تمت إضافة المشروع إلى ملفك الشخصي.");
-    } catch (error: unknown) {
-      setProjError(
-        formatProfileSaveError(error, "تعذر حفظ المشروع. لم تُحفظ البيانات؛ حاول مرة أخرى."),
-      );
-    } finally {
-      setProjBusy(false);
-    }
+    const drafted = buildValidatedDraftProject();
+    if (!drafted) return;
+    setProjects((curr) => [...curr, drafted]);
+    setStatusLabel("تعديلات غير منشورة");
+    resetProjectDraft();
+    setWorkModalOpen(false);
+    onNotify("تمت إضافة العمل. اضغط «نشر» لحفظ التغييرات.");
   }
 
-  async function handleDeleteStandaloneProject(projectId: string) {
-    setProjBusy(true);
-    setProjError("");
-    try {
-      if (subcollectionProjectIds.has(projectId)) {
-        await deleteProfileProject(profile.id, projectId);
-        setSubcollectionProjects((curr) => curr.filter((p) => p.id !== projectId));
-      } else {
-        const nextLegacyProjects = legacyProjects.filter((p) => p.id !== projectId);
-        await updateUserProfile({
-          userId: profile.id,
-          display_name: profile.display_name,
-          avatar_url: profile.avatar_url,
-          cover_url: profile.cover_url ?? null,
-          governorate: profile.governorate,
-          city: profile.city,
-          bio: profile.bio,
-          portfolio_url: profile.portfolio_url ?? null,
-          projects: nextLegacyProjects,
-          experience_level: profile.experience_level ?? "no_experience",
-          skills: profile.skills,
-          interests: profile.interests,
-        });
-      }
-      onNotify("تم حذف المشروع.");
-    } catch (error: unknown) {
-      onNotify(formatProfileSaveError(error, "تعذر حذف المشروع. حاول مرة أخرى."));
-    } finally {
-      setProjBusy(false);
+  function toggleFeaturedProject(projectId: string) {
+    const target = projects.find((p) => p.id === projectId);
+    if (!target) return;
+    const currentlyFeatured = Boolean(target.is_featured);
+    const currentCount = projects.filter((p) => p.is_featured).length;
+    if (!currentlyFeatured && currentCount >= 3) {
+      onNotify("يمكنك تمييز ٣ أعمال بحد أقصى.");
+      return;
     }
+    setProjects((curr) =>
+      curr.map((p) => (p.id === projectId ? { ...p, is_featured: !currentlyFeatured } : p)),
+    );
+    setStatusLabel("تعديلات غير منشورة");
+  }
+
+  function handleReorderProjects(sourceId: string, targetId: string) {
+    if (sourceId === targetId) return;
+    setProjects((curr) => {
+      const fromIndex = curr.findIndex((p) => p.id === sourceId);
+      const toIndex = curr.findIndex((p) => p.id === targetId);
+      if (fromIndex === -1 || toIndex === -1) return curr;
+      const next = [...curr];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next.map((p, idx) => ({ ...p, sort_order: idx }));
+    });
+    setStatusLabel("تعديلات غير منشورة");
+  }
+
+  function handleDeleteProject(projectId: string) {
+    deletedEditIdsRef.current.add(projectId);
+    setProjects((curr) =>
+      curr
+        .filter((item) => item.id !== projectId)
+        .map((item, idx) => ({ ...item, sort_order: idx })),
+    );
+    setSelectedWorkForDetail(null);
+    setStatusLabel("تعديلات غير منشورة");
   }
 
   function addCustomSkill() {
     const val = customSkill.trim();
-    if (!val || val.length > 60 || skills.some((s) => s.toLowerCase() === val.toLowerCase())) return;
-    if (skills.length >= 20) {
-      setEditError("يمكنك اختيار ٢٠ مهارة بحد أقصى.");
+    if (!val || val.length > 60) return;
+    if (skills.some((s) => s.toLowerCase() === val.toLowerCase())) {
+      setCustomSkill("");
+      return;
+    }
+    if (skills.length >= 8 && skills.length >= 20) {
+      setEditError("وصلت إلى الحد الأقصى للمهارات.");
+      return;
+    }
+    if (skills.length >= 8) {
+      setEditError("يمكنك إضافة حتى ٨ مهارات في البروفايل.");
       return;
     }
     setSkills((current) => [...current, val]);
     setCustomSkill("");
     setEditError("");
+    setStatusLabel("تعديلات غير منشورة");
   }
 
-  async function handleSaveEdit() {
+  function toggleWorkType(option: WorkTypeOption) {
+    setWorkTypes((curr) => {
+      if (curr.includes(option)) {
+        const next = curr.filter((x) => x !== option);
+        return next.length > 0 ? next : curr;
+      }
+      return [...curr, option];
+    });
+    setStatusLabel("تعديلات غير منشورة");
+  }
+
+  function cycleMessagingPrivacy() {
+    const idx = MESSAGING_PRIVACY_OPTIONS.findIndex((o) => o.value === messagingPrivacy);
+    const next = MESSAGING_PRIVACY_OPTIONS[(idx + 1) % MESSAGING_PRIVACY_OPTIONS.length].value;
+    setMessagingPrivacy(next);
+    setStatusLabel("تعديلات غير منشورة");
+  }
+
+  function handleSaveDraft() {
+    try {
+      window.localStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({
+          displayName,
+          jobTitle,
+          city,
+          bio,
+          skills,
+          availableForWork,
+          workTypes,
+          offersServices,
+          seekingWork,
+          messagingPrivacy,
+        }),
+      );
+      setStatusLabel("اتحفظت كمسودة دلوقتي");
+      onNotify("تم حفظ التعديلات كمسودة.");
+    } catch {
+      onNotify("تعذر حفظ المسودة محليًا.");
+    }
+  }
+
+  async function handlePublishProfile() {
     setEditError("");
     const cleanName = displayName.trim();
     if (cleanName.length < 2 || cleanName.length > 80) {
       setEditError("اكتب اسمًا كاملًا بين حرفين و٨٠ حرفًا.");
       return;
     }
-    if (interests.length < 1) {
-      setEditError("اختر مجالًا واحدًا على الأقل في الفرص التي تهمك.");
-      return;
-    }
 
-    let cleanPortfolio: string | null = null;
-    if (portfolioUrl.trim()) {
-      cleanPortfolio = sanitizeExternalHttpUrl(portfolioUrl);
-      if (!cleanPortfolio) {
-        setEditError("أدخل رابط بورتفوليو صحيحًا يبدأ بـ https:// أو http://.");
-        return;
-      }
-    }
-
-    const finalProjects = [...projects];
-    const hasPendingProjectDraft = Boolean(
-      projTitle.trim() || projDesc.trim() || projImageUrl || projVideoUrl.trim(),
-    );
-    if (hasPendingProjectDraft) {
-      if (finalProjects.length >= 3) {
-        setEditError("الحد الأقصى للمشاريع هو ٣ مشاريع.");
-        return;
-      }
-      const drafted = buildValidatedDraftProject();
-      if (!drafted) {
-        setEditError("تحقق من بيانات المشروع المضاف أو امسح حقوله.");
-        return;
-      }
-      finalProjects.push(drafted);
-    }
+    const safeInterests =
+      profile.interests && profile.interests.length > 0 ? profile.interests : ["تصميم"];
+    const cityParts = city
+      .split(/[،,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const normalizedCity = cityParts[0] || city.trim() || null;
+    const normalizedGovernorate =
+      cityParts.length > 1 ? cityParts.slice(1).join("، ") : (profile.governorate ?? null);
 
     setSaving(true);
     try {
-      const cappedFinal = finalProjects.slice(0, 3);
+      const cappedFinal = projects
+        .slice(0, 6)
+        .map((p, idx) => ({ ...p, is_featured: Boolean(p.is_featured), sort_order: idx }));
       const finalIds = new Set(cappedFinal.map((p) => p.id));
       const legacyIds = new Set(legacyProjects.map((p) => p.id));
       const removedSubIds = subcollectionProjects
@@ -4802,6 +5229,7 @@ function ProfileContent({
       const newSubProjects = cappedFinal.filter(
         (p) => !legacyIds.has(p.id) && !subcollectionProjectIds.has(p.id),
       );
+      const existingSubProjectsToUpdate = cappedFinal.filter((p) => subcollectionProjectIds.has(p.id));
 
       for (const id of removedSubIds) {
         await deleteProfileProject(profile.id, id);
@@ -4811,1019 +5239,802 @@ function ProfileContent({
         const created = await addProfileProject(profile, item);
         createdSubProjects.push(created);
       }
+      for (const item of existingSubProjectsToUpdate) {
+        const orig = subcollectionProjects.find((o) => o.id === item.id);
+        if (
+          !orig ||
+          Boolean(orig.is_featured) !== Boolean(item.is_featured) ||
+          (orig.sort_order ?? 0) !== (item.sort_order ?? 0)
+        ) {
+          await updateProfileProject(profile.id, item);
+        }
+      }
 
-      setSubcollectionProjects((curr) => [
-        ...curr.filter((p) => finalIds.has(p.id)),
+      const nextSubProjects = [
+        ...existingSubProjectsToUpdate,
         ...createdSubProjects,
-      ]);
+      ].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+      setSubcollectionProjects(nextSubProjects);
 
       await updateUserProfile({
         userId: profile.id,
         display_name: cleanName,
+        job_title: jobTitle.trim().slice(0, 100) || null,
         avatar_url: avatarUrl,
         cover_url: coverUrl,
-        governorate: governorate.trim() || null,
-        city: city.trim() || null,
-        bio: bio.trim() || null,
-        portfolio_url: cleanPortfolio,
+        governorate: normalizedGovernorate,
+        city: normalizedCity,
+        bio: bio.trim().slice(0, 300) || null,
+        portfolio_url: profile.portfolio_url ?? null,
         projects: keptLegacy.length !== legacyProjects.length ? keptLegacy : undefined,
-        experience_level: experienceLevel,
+        experience_level: profile.experience_level ?? "no_experience",
         skills,
-        interests,
+        interests: safeInterests,
+        available_for_work: availableForWork,
+        work_types: workTypes,
+        offers_services: offersServices,
+        seeking_work: seekingWork,
+        messaging_privacy: messagingPrivacy,
       });
-      resetProjectDraft();
-      setEditing(false);
-      onNotify("تم حفظ تعديلات ملفك الشخصي بنجاح.");
+
+      try {
+        window.localStorage.removeItem(draftStorageKey);
+      } catch {
+        // ignore
+      }
+      deletedEditIdsRef.current.clear();
+      setStatusLabel("تم النشر الآن");
+      onNotify("تم نشر تعديلات ملفك الشخصي بنجاح.");
     } catch (error: unknown) {
-      setEditError(
-        formatProfileSaveError(error, "تعذر حفظ التعديلات. لم تُحفظ البيانات؛ حاول مرة أخرى."),
-      );
+      const msg = formatProfileSaveError(error, "تعذر نشر التعديلات. حاول مرة أخرى.");
+      setEditError(msg);
+      if (error instanceof Error && error.message.toLowerCase().includes("quota")) {
+        onFatalError(error);
+      }
     } finally {
       setSaving(false);
     }
   }
 
+  const featuredCount = projects.filter((p) => p.is_featured).length;
+  const strength = computeProfileStrength({
+    displayName,
+    jobTitle,
+    city,
+    bio,
+    skillsCount: skills.length,
+    projectsCount: projects.length,
+    hasAvatar: Boolean(avatarUrl),
+    hasCover: Boolean(coverUrl),
+  });
+
+  const draftVisitorMember: DakhlProfile = {
+    ...profile,
+    display_name: displayName.trim() || profile.display_name,
+    job_title: jobTitle.trim() || null,
+    avatar_url: avatarUrl,
+    cover_url: coverUrl,
+    city: city.trim() || null,
+    governorate: null,
+    bio: bio.trim() || null,
+    skills,
+    available_for_work: availableForWork,
+    work_types: workTypes,
+    offers_services: offersServices,
+    seeking_work: seekingWork,
+    messaging_privacy: messagingPrivacy,
+  };
+
+  if (previewingVisitor) {
+    return (
+      <ProfileVisitorView
+        member={draftVisitorMember}
+        projects={projects}
+        currentUserId={profile.id}
+        isSuperUser={false}
+        isOwnPreview
+        onBack={() => setPreviewingVisitor(false)}
+        onPreviewImage={onPreviewImage}
+      />
+    );
+  }
+
   return (
-    <section className="profile-page">
-      <div className="profile-cover">
-        {activeCover && (
-          <div style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
-            <img
-              src={activeCover}
-              alt="صورة الغلاف"
-              onClick={!editing ? () => onPreviewImage(activeCover, "صورة الغلاف") : undefined}
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                display: "block",
-                cursor: !editing ? "pointer" : "default",
-              }}
-            />
-          </div>
-        )}
-
-        <div
-          style={{
-            position: "absolute",
-            top: 10,
-            left: 12,
-            zIndex: 3,
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <label
-            style={{
-              position: "relative",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              padding: "6px 10px",
-              borderRadius: 8,
-              background: "rgba(255, 255, 255, 0.92)",
-              border: "1px solid #d8e0d8",
-              color: "var(--ink)",
-              fontSize: 10,
-              fontWeight: 600,
-              cursor: mediaBusy ? "wait" : "pointer",
-            }}
-          >
-            <input
-              type="file"
-              accept="image/*"
-              disabled={mediaBusy !== null}
-              onChange={(e) => void handleCoverChange(e, !editing)}
-              style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
-            />
-            {mediaBusy === "cover" ? <LoaderCircle className="spin" size={13} /> : <Camera size={13} />}
-            <span>{activeCover ? "تغيير الغلاف" : "إضافة غلاف"}</span>
-          </label>
-          {activeCover && (
-            <button
-              type="button"
-              disabled={mediaBusy !== null}
-              onClick={() => void handleRemoveCover(!editing)}
-              aria-label="إزالة صورة الغلاف"
-              style={{
-                width: 28,
-                height: 28,
-                borderRadius: 8,
-                background: "rgba(255, 255, 255, 0.92)",
-                border: "1px solid #d8e0d8",
-                color: "#8d5149",
-                display: "grid",
-                placeItems: "center",
-              }}
-            >
-              <Trash2 size={13} />
-            </button>
-          )}
+    <div className="dp-shell" dir="rtl">
+      <div className="dp-topbar">
+        <div className="dp-topbar-start">
+          <span className="dp-topbar-brand">
+            DAKHL<span className="dp-topbar-brand-dot">.</span>
+          </span>
+          <span className="dp-sub" style={{ fontWeight: 400 }}>
+            تعديل البروفايل · {statusLabel}
+          </span>
         </div>
-
-        <div className="profile-avatar large" style={{ zIndex: 2, overflow: "visible" }}>
-          <div
-            style={{
-              width: "100%",
-              height: "100%",
-              borderRadius: "50%",
-              overflow: "hidden",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+        <div className="dp-topbar-actions">
+          <button
+            type="button"
+            className="dp-ed dp-outline"
+            onClick={() => setPreviewingVisitor(true)}
           >
-            {activeAvatar ? (
-              <img
-                src={activeAvatar}
-                alt={profile.display_name}
-                onClick={!editing ? () => onPreviewImage(activeAvatar, profile.display_name) : undefined}
-                style={{ cursor: !editing ? "pointer" : "default" }}
-              />
-            ) : (
-              getInitials(profile.display_name)
-            )}
-          </div>
-          <label
-            title="تغيير الصورة الشخصية"
-            aria-label="تغيير الصورة الشخصية"
-            style={{
-              position: "absolute",
-              bottom: -3,
-              left: -3,
-              width: 24,
-              height: 24,
-              borderRadius: "50%",
-              background: "var(--green)",
-              color: "#fff",
-              border: "2px solid #fff",
-              display: "grid",
-              placeItems: "center",
-              cursor: mediaBusy ? "wait" : "pointer",
-            }}
+            معاينة كزائر
+          </button>
+          <button
+            type="button"
+            className="dp-ed dp-outline"
+            disabled={saving}
+            onClick={handleSaveDraft}
           >
-            <input
-              type="file"
-              accept="image/*"
-              disabled={mediaBusy !== null}
-              onChange={(e) => void handleAvatarChange(e, !editing)}
-              style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
-            />
-            {mediaBusy === "avatar" ? <LoaderCircle className="spin" size={12} /> : <Camera size={12} />}
-          </label>
+            حفظ كمسودة
+          </button>
+          <button
+            type="button"
+            className="dp-ed dp-lime"
+            disabled={saving || projBusy}
+            onClick={() => void handlePublishProfile()}
+          >
+            {saving ? <LoaderCircle size={15} className="spin" /> : null}
+            نشر
+          </button>
         </div>
       </div>
 
-      {editing ? (
-        <div className="profile-details">
-          <div className="profile-details-head" style={{ marginBottom: 18 }}>
-            <div>
-              <h2>تعديل الملف الشخصي</h2>
-              <p>@{profile.username} · {accountLabel}</p>
-            </div>
-            <button
-              type="button"
-              className="cancel-button"
-              disabled={saving}
-              onClick={() => {
-                resetProjectDraft();
-                setEditError("");
-                setEditing(false);
-              }}
-            >
-              إلغاء
-            </button>
-          </div>
-
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-              gap: 12,
-              marginBottom: 18,
-            }}
+      <div className="dp-mobile-header">
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button
+            type="button"
+            className="dp-back-circle dp-white"
+            aria-label="رجوع"
+            onClick={onBack}
           >
-            <label className="avatar-upload" style={{ marginBottom: 0 }}>
-              <input
-                type="file"
-                accept="image/*"
-                disabled={mediaBusy !== null}
-                onChange={(e) => void handleAvatarChange(e, false)}
-              />
-              <span className="avatar-preview">
-                {avatarUrl ? <img src={avatarUrl} alt="" /> : <ImagePlus size={22} />}
-              </span>
-              <span>
-                <strong>تغيير الصورة الشخصية</strong>
-                <small>اختر صورة جديدة لملفك</small>
-              </span>
-            </label>
+            <ArrowRight size={20} />
+          </button>
+          <div>
+            <b style={{ fontSize: 19, fontWeight: 800, display: "block" }}>تعديل البروفايل</b>
+            <span className="dp-sub" style={{ fontWeight: 400 }}>
+              {statusLabel}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="dp-ed dp-outline"
+          onClick={() => setPreviewingVisitor(true)}
+        >
+          معاينة
+        </button>
+      </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <label className="avatar-upload" style={{ marginBottom: 0, flex: 1 }}>
+      {editError && (
+        <div
+          className="auth-message error"
+          role="alert"
+          style={{ margin: "14px 32px 0", borderRadius: 14 }}
+        >
+          {editError}
+        </div>
+      )}
+
+      <div className="dp-grid">
+        <div className="dp-main-col">
+          <div className="dp-card dp-ord-2">
+            <div className="dp-h">
+              <b>البيانات الأساسية</b>
+            </div>
+            <div className="dp-cover">
+              {coverUrl && <img src={coverUrl} alt="صورة الغلاف" className="dp-cover-img" />}
+              <div className="dp-cover-actions">
+                <label className="dp-ed dp-cover-btn" style={{ cursor: mediaBusy ? "wait" : "pointer" }}>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={mediaBusy !== null}
+                    onChange={(e) => void handleCoverChange(e)}
+                    style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
+                  />
+                  {mediaBusy === "cover" ? <LoaderCircle size={14} className="spin" /> : null}
+                  تغيير الغلاف
+                </label>
+                {coverUrl && (
+                  <button
+                    type="button"
+                    className="dp-ed dp-cover-btn"
+                    aria-label="إزالة الغلاف"
+                    style={{ padding: "0 12px" }}
+                    onClick={() => {
+                      setCoverUrl(null);
+                      setStatusLabel("تعديلات غير منشورة");
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+              <label
+                className="dp-avatar dp-avatar-trigger"
+                title="تغيير الصورة الشخصية"
+                aria-label="تغيير الصورة الشخصية"
+              >
                 <input
                   type="file"
                   accept="image/*"
                   disabled={mediaBusy !== null}
-                  onChange={(e) => void handleCoverChange(e, false)}
+                  onChange={(e) => void handleAvatarChange(e)}
+                  style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
                 />
-                <span className="avatar-preview" style={{ borderRadius: 8, width: 76 }}>
-                  {coverUrl ? <img src={coverUrl} alt="" /> : <ImagePlus size={20} />}
-                </span>
-                <span>
-                  <strong>{coverUrl ? "تغيير صورة الغلاف" : "إضافة صورة غلاف"}</strong>
-                  <small>تظهر أعلى ملفك الشخصي</small>
-                </span>
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt={displayName || profile.display_name} />
+                ) : (
+                  getInitials(displayName || profile.display_name)
+                )}
               </label>
-              {coverUrl && (
+              <label
+                className="dp-avatar-badge"
+                title="تغيير الصورة الشخصية"
+                aria-label="رفع صورة شخصية"
+              >
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={mediaBusy !== null}
+                  onChange={(e) => void handleAvatarChange(e)}
+                  style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}
+                />
+                {mediaBusy === "avatar" ? (
+                  <LoaderCircle size={13} className="spin" />
+                ) : (
+                  <Camera size={13} />
+                )}
+              </label>
+            </div>
+            <div style={{ height: 24 }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div className="dp-fields-row">
+                <div className="dp-f">
+                  <label htmlFor="dp-dn">الاسم بالكامل</label>
+                  <input
+                    id="dp-dn"
+                    value={displayName}
+                    maxLength={80}
+                    onChange={(e) => {
+                      setDisplayName(e.target.value);
+                      setStatusLabel("تعديلات غير منشورة");
+                    }}
+                  />
+                </div>
+                <div className="dp-f">
+                  <label htmlFor="dp-dt">المسمى الوظيفي</label>
+                  <input
+                    id="dp-dt"
+                    value={jobTitle}
+                    maxLength={100}
+                    placeholder="مثال: مصمم جرافيك ومبدع بصري"
+                    onChange={(e) => {
+                      setJobTitle(e.target.value);
+                      setStatusLabel("تعديلات غير منشورة");
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="dp-f">
+                <label htmlFor="dp-dl">المدينة</label>
+                <input
+                  id="dp-dl"
+                  value={city}
+                  maxLength={80}
+                  placeholder="مثال: 6 أكتوبر، مصر"
+                  onChange={(e) => {
+                    setCity(e.target.value);
+                    setStatusLabel("تعديلات غير منشورة");
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-4">
+            <div className="dp-h">
+              <b>نبذة عني</b>
+              <span className="dp-sub">{bio.length} / 300</span>
+            </div>
+            <div className="dp-f">
+              <label htmlFor="dp-da">نبذة قصيرة</label>
+              <textarea
+                id="dp-da"
+                rows={3}
+                maxLength={300}
+                value={bio}
+                placeholder="أساعد الشركات على بناء هويات بصرية لا تُنسى..."
+                onChange={(e) => {
+                  setBio(e.target.value);
+                  setStatusLabel("تعديلات غير منشورة");
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-5">
+            <div className="dp-h">
+              <b>المهارات</b>
+              <span className="dp-sub">{skills.length} من 8</span>
+            </div>
+            {skills.length > 0 && (
+              <div className="dp-chip-wrap">
+                {skills.map((skill) => (
+                  <span key={skill} className="dp-chip">
+                    <button
+                      type="button"
+                      aria-label={`إزالة ${skill}`}
+                      onClick={() => {
+                        setSkills((curr) => curr.filter((s) => s !== skill));
+                        setStatusLabel("تعديلات غير منشورة");
+                      }}
+                    >
+                      <X size={12} strokeWidth={3} />
+                    </button>
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="dp-f">
+              <label htmlFor="dp-ds">أضف مهارة</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  id="dp-ds"
+                  value={customSkill}
+                  maxLength={60}
+                  placeholder="مثال: موشن جرافيك"
+                  onChange={(e) => setCustomSkill(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addCustomSkill();
+                    }
+                  }}
+                />
+                {customSkill.trim() && (
+                  <button
+                    type="button"
+                    className="dp-ed dp-lime"
+                    onClick={addCustomSkill}
+                  >
+                    إضافة
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-6">
+            <div className="dp-h">
+              <b>أعمال مختارة</b>
+              <span className="dp-sub">المميّز {featuredCount} من 3</span>
+            </div>
+            <div className="dp-tiles-grid">
+              {projects.map((proj, idx) => {
+                const palette = TILE_PALETTES[idx % TILE_PALETTES.length];
+                const isFeatured = Boolean(proj.is_featured);
+                return (
+                  <div
+                    key={proj.id}
+                    draggable
+                    onDragStart={() => setDraggedProjId(proj.id)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (draggedProjId) handleReorderProjects(draggedProjId, proj.id);
+                      setDraggedProjId(null);
+                    }}
+                    onClick={() => setSelectedWorkForDetail(proj)}
+                    className="dp-tile"
+                    style={{
+                      background: proj.image_url ? "#173D31" : palette.bg,
+                      color: proj.image_url ? "#F2F3ED" : palette.fg,
+                    }}
+                  >
+                    {proj.image_url && (
+                      <>
+                        <img src={proj.image_url} alt={proj.title} className="dp-tile-media" />
+                        <span className="dp-tile-scrim" aria-hidden="true" />
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className={`dp-star ${isFeatured ? "on" : ""}`}
+                      aria-label={isFeatured ? "عمل مميّز" : "اجعله مميّزًا"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFeaturedProject(proj.id);
+                      }}
+                    >
+                      <Star
+                        size={18}
+                        fill={isFeatured ? "#173D31" : "none"}
+                        color="#173D31"
+                        strokeWidth={2}
+                      />
+                    </button>
+                    <span className="dp-tile-title">{proj.title}</span>
+                  </div>
+                );
+              })}
+              {projects.length < 6 && (
                 <button
                   type="button"
-                  className="cancel-button"
-                  onClick={() => void handleRemoveCover(false)}
-                  style={{ color: "#8d5149", padding: "6px 8px" }}
-                  aria-label="إزالة صورة الغلاف"
+                  className="dp-tile dp-tile-add"
+                  onClick={() => {
+                    resetProjectDraft();
+                    setWorkModalOpen(true);
+                  }}
                 >
-                  <Trash2 size={14} />
+                  + إضافة عمل
                 </button>
               )}
             </div>
+            <span className="dp-sub" style={{ fontWeight: 400 }}>
+              اسحب لإعادة الترتيب، واضغط النجمة لتمييز لحد 3 أعمال.
+            </span>
           </div>
+        </div>
 
-          <div className="setup-fields">
-            <label>
-              <span>الاسم الكامل</span>
-              <input
-                value={displayName}
-                maxLength={80}
-                onChange={(e) => setDisplayName(e.target.value)}
-              />
-            </label>
-            <label>
-              <span>رابط الأعمال / البورتفوليو (اختياري)</span>
-              <input
-                value={portfolioUrl}
-                maxLength={300}
-                dir="ltr"
-                placeholder="https://behance.net/..."
-                onChange={(e) => setPortfolioUrl(e.target.value)}
-              />
-            </label>
-            <label>
-              <span>المحافظة</span>
-              <input
-                value={governorate}
-                maxLength={80}
-                onChange={(e) => setGovernorate(e.target.value)}
-              />
-            </label>
-            <label>
-              <span>المدينة</span>
-              <input
-                value={city}
-                maxLength={80}
-                onChange={(e) => setCity(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <label className="setup-label">
-            <span>نبذة عني (يمكنك كتابة روابط داخل النبذة أيضًا)</span>
-            <textarea
-              value={bio}
-              maxLength={500}
-              rows={4}
-              placeholder="اكتب نبذة مختصرة عن خبرتك أو رابط معرض أعمالك..."
-              onChange={(e) => setBio(e.target.value)}
-            />
-          </label>
-
-          <div className="profile-section">
-            <h3>المهارات</h3>
-            <div className="selection-grid">
-              {profileSkillSuggestions.map((skill) => {
-                const selected = skills.includes(skill);
-                return (
-                  <button
-                    key={skill}
-                    type="button"
-                    className={`selection-chip ${selected ? "selected" : ""}`}
-                    onClick={() =>
-                      setSkills((current) =>
-                        selected
-                          ? current.filter((item) => item !== skill)
-                          : current.length < 20
-                            ? [...current, skill]
-                            : current,
-                      )
-                    }
-                  >
-                    {selected && <Check size={14} />}
-                    {skill}
-                  </button>
-                );
-              })}
+        <div className="dp-side-col">
+          <div className="dp-card dp-dark dp-ord-1">
+            <div className="dp-row">
+              <b style={{ fontSize: 16 }}>قوة البروفايل</b>
+              <b style={{ color: "#BCEB78", fontSize: 20 }}>{strength.percent}%</b>
             </div>
-            <div className="custom-skill-form">
-              <input
-                value={customSkill}
-                maxLength={60}
-                placeholder="أضف مهارة أخرى"
-                onChange={(e) => setCustomSkill(e.target.value)}
+            <div style={{ height: 8, borderRadius: 99, background: "rgba(242,243,237,.2)" }}>
+              <div
+                style={{
+                  width: `${strength.percent}%`,
+                  height: 8,
+                  borderRadius: 99,
+                  background: "#BCEB78",
+                  transition: "width .25s ease",
+                }}
               />
-              <button type="button" disabled={!customSkill.trim()} onClick={addCustomSkill}>
+            </div>
+            <span style={{ fontSize: 13, lineHeight: 1.6 }}>{strength.hint}</span>
+          </div>
+
+          <div className="dp-card dp-ord-3">
+            <div className="dp-row">
+              <div>
+                <b>متاح للعمل</b>
+                <p>هتظهر علامة خضراء على بروفايلك</p>
+              </div>
+              <button
+                type="button"
+                className={`dp-sw ${availableForWork ? "on" : ""}`}
+                role="switch"
+                aria-checked={availableForWork}
+                aria-label="متاح للعمل"
+                onClick={() => {
+                  setAvailableForWork((v) => !v);
+                  setStatusLabel("تعديلات غير منشورة");
+                }}
+              >
+                <span />
+              </button>
+            </div>
+            <div className="dp-opt-wrap">
+              {WORK_TYPE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`dp-opt ${workTypes.includes(opt.value) ? "on" : ""}`}
+                  onClick={() => toggleWorkType(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-7">
+            <div className="dp-h">
+              <b>الأدوار</b>
+            </div>
+            <div className="dp-row">
+              <div>
+                <b>بقدّم خدمات</b>
+                <p>العملاء يقدروا يوظّفوك</p>
+              </div>
+              <button
+                type="button"
+                className={`dp-sw ${offersServices ? "on" : ""}`}
+                role="switch"
+                aria-checked={offersServices}
+                aria-label="بقدم خدمات"
+                onClick={() => {
+                  setOffersServices((v) => !v);
+                  setStatusLabel("تعديلات غير منشورة");
+                }}
+              >
+                <span />
+              </button>
+            </div>
+            <div className="dp-row">
+              <div>
+                <b>بدوّر على شغل</b>
+                <p>نفس البروفايل بدون تكرار</p>
+              </div>
+              <button
+                type="button"
+                className={`dp-sw ${seekingWork ? "on" : ""}`}
+                role="switch"
+                aria-checked={seekingWork}
+                aria-label="بدور على شغل"
+                onClick={() => {
+                  setSeekingWork((v) => !v);
+                  setStatusLabel("تعديلات غير منشورة");
+                }}
+              >
+                <span />
+              </button>
+            </div>
+          </div>
+
+          <div className="dp-card dp-ord-8">
+            <div className="dp-h">
+              <b>الخصوصية</b>
+            </div>
+            <div className="dp-row">
+              <div>
+                <b>مين يقدر يراسلني</b>
+                <p>بيانات التواصل مخفية لحد ما ترد</p>
+              </div>
+              <button type="button" className="dp-ed" onClick={cycleMessagingPrivacy}>
+                {privacyLabel(messagingPrivacy)}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="dp-mobile-footer">
+        <button
+          type="button"
+          className="dp-ed dp-outline"
+          disabled={saving}
+          style={{ flex: 1, minHeight: 52, fontSize: 16 }}
+          onClick={handleSaveDraft}
+        >
+          حفظ كمسودة
+        </button>
+        <button
+          type="button"
+          className="dp-ed dp-lime"
+          disabled={saving || projBusy}
+          style={{ flex: 1, minHeight: 52, fontSize: 16 }}
+          onClick={() => void handlePublishProfile()}
+        >
+          {saving ? <LoaderCircle size={16} className="spin" /> : null}
+          نشر
+        </button>
+      </div>
+
+      {workModalOpen && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setWorkModalOpen(false);
+          }}
+        >
+          <section
+            className="dialog-card dp-card"
+            role="dialog"
+            aria-modal="true"
+            style={{ maxWidth: 480, fontFamily: "Cairo, system-ui, sans-serif", color: "#173D31" }}
+          >
+            <div className="dp-h">
+              <b>إضافة عمل جديد</b>
+              <button
+                type="button"
+                className="dp-back-circle"
+                onClick={() => setWorkModalOpen(false)}
+                aria-label="إغلاق"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="dp-opt-wrap">
+              <button
+                type="button"
+                className={`dp-opt ${projMediaType === "image" ? "on" : ""}`}
+                onClick={() => {
+                  setProjMediaType("image");
+                  setProjVideoUrl("");
+                  setProjError("");
+                }}
+              >
+                <ImagePlus size={15} style={{ marginInlineEnd: 6 }} />
+                صورة
+              </button>
+              <button
+                type="button"
+                className={`dp-opt ${projMediaType === "video" ? "on" : ""}`}
+                onClick={() => {
+                  setProjMediaType("video");
+                  setProjImageUrl(null);
+                  setProjError("");
+                }}
+              >
+                <Video size={15} style={{ marginInlineEnd: 6 }} />
+                فيديو Drive
+              </button>
+            </div>
+            <div className="dp-f">
+              <label htmlFor="dp-proj-title">عنوان العمل</label>
+              <input
+                id="dp-proj-title"
+                value={projTitle}
+                maxLength={80}
+                placeholder="مثال: ديرا ستوديو"
+                onChange={(e) => setProjTitle(e.target.value)}
+              />
+            </div>
+            {projMediaType === "video" && (
+              <div className="dp-f">
+                <label htmlFor="dp-proj-video">رابط فيديو من Google Drive</label>
+                <input
+                  id="dp-proj-video"
+                  value={projVideoUrl}
+                  maxLength={300}
+                  dir="ltr"
+                  placeholder="https://drive.google.com/file/d/..."
+                  onChange={(e) => setProjVideoUrl(e.target.value)}
+                />
+              </div>
+            )}
+            <div className="dp-f">
+              <label htmlFor="dp-proj-desc">وصف مختصر (اختياري)</label>
+              <textarea
+                id="dp-proj-desc"
+                value={projDesc}
+                maxLength={300}
+                rows={2}
+                placeholder="تفاصيل سريعة عن العمل..."
+                onChange={(e) => setProjDesc(e.target.value)}
+              />
+            </div>
+            {projMediaType === "image" && (
+              <label
+                className="avatar-upload"
+                style={{ marginBottom: 0, borderRadius: 14, background: "#F2F3ED", borderColor: "#D6D9CF" }}
+              >
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleProjectImageChange(e)}
+                />
+                <span className="avatar-preview" style={{ borderRadius: 10 }}>
+                  {projImageUrl ? <img src={projImageUrl} alt="" /> : <ImagePlus size={20} />}
+                </span>
+                <span>
+                  <strong>{projImageUrl ? "تم اختيار الصورة" : "اختر صورة للعمل"}</strong>
+                  <small>ارفع صورة واضحة من جهازك</small>
+                </span>
+              </label>
+            )}
+            {projError && (
+              <div className="auth-message error" role="alert" style={{ marginBottom: 0 }}>
+                {projError}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 10 }}>
+              <button
+                type="button"
+                className="dp-ed dp-outline"
+                style={{ flex: 1 }}
+                disabled={projBusy}
+                onClick={() => setWorkModalOpen(false)}
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                className="dp-ed dp-lime"
+                style={{ flex: 1 }}
+                disabled={projBusy}
+                onClick={() => void handleConfirmAddWork()}
+              >
+                {projBusy ? <LoaderCircle size={15} className="spin" /> : null}
                 إضافة
               </button>
             </div>
-            {skills.length > 0 && (
-              <div className="chosen-skills">
-                {skills.map((skill) => (
-                  <button
-                    type="button"
-                    key={skill}
-                    onClick={() => setSkills((curr) => curr.filter((s) => s !== skill))}
-                  >
-                    {skill}
-                    <span aria-hidden="true">×</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="profile-section">
-            <h3>مستوى الخبرة</h3>
-            <div className="selection-grid">
-              {profileExperienceOptions.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className={`selection-chip ${experienceLevel === option.value ? "selected" : ""}`}
-                  onClick={() => setExperienceLevel(option.value)}
-                >
-                  {experienceLevel === option.value && <Check size={14} />}
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="profile-section">
-            <h3>الفرص التي تهمني</h3>
-            <div className="selection-grid">
-              {profileInterestOptions.map((item) => {
-                const selected = interests.includes(item);
-                return (
-                  <button
-                    key={item}
-                    type="button"
-                    className={`selection-chip ${selected ? "selected" : ""}`}
-                    onClick={() =>
-                      setInterests((current) =>
-                        selected
-                          ? current.filter((x) => x !== item)
-                          : current.length < 20
-                            ? [...current, item]
-                            : current,
-                      )
-                    }
-                  >
-                    {selected && <Check size={14} />}
-                    {item}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="profile-section">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>أعمالي ومشاريعي ({formatArabicNumber(projects.length)} / ٣)</h3>
-            </div>
-            {projects.length > 0 && (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                  gap: 12,
-                  marginBottom: 14,
-                }}
-              >
-                {projects.map((proj) => (
-                  <ProjectCard
-                    key={proj.id}
-                    project={proj}
-                    onPreviewImage={onPreviewImage}
-                    deleteDisabled={saving}
-                    onDelete={() => {
-                      deletedEditIdsRef.current.add(proj.id);
-                      setProjects((current) => current.filter((item) => item.id !== proj.id));
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-
-            {projects.length < 3 && (
-              <div
-                style={{
-                  border: "1px dashed #d3dcd4",
-                  borderRadius: 10,
-                  padding: 14,
-                  background: "#f9faf8",
-                  display: "grid",
-                  gap: 10,
-                }}
-              >
-                <strong style={{ fontSize: 12, color: "var(--ink)" }}>إضافة مشروع جديد</strong>
-                <div className="selection-grid" style={{ gap: 8 }}>
-                  <button
-                    type="button"
-                    className={`selection-chip ${projMediaType === "image" ? "selected" : ""}`}
-                    onClick={() => {
-                      setProjMediaType("image");
-                      setProjVideoUrl("");
-                      setProjError("");
-                    }}
-                  >
-                    <ImagePlus size={14} /> صورة
-                  </button>
-                  <button
-                    type="button"
-                    className={`selection-chip ${projMediaType === "video" ? "selected" : ""}`}
-                    onClick={() => {
-                      setProjMediaType("video");
-                      setProjImageUrl(null);
-                      setProjError("");
-                    }}
-                  >
-                    <Video size={14} /> فيديو
-                  </button>
-                </div>
-                <div className="setup-fields" style={{ marginBottom: 0 }}>
-                  <label style={projMediaType === "image" ? { gridColumn: "1 / -1" } : undefined}>
-                    <span>عنوان المشروع</span>
-                    <input
-                      value={projTitle}
-                      maxLength={80}
-                      placeholder="مثال: تصميم هوية بصرية"
-                      onChange={(e) => setProjTitle(e.target.value)}
-                    />
-                  </label>
-                  {projMediaType === "video" && (
-                    <label>
-                      <span>رابط فيديو من Google Drive</span>
-                      <input
-                        value={projVideoUrl}
-                        maxLength={300}
-                        dir="ltr"
-                        placeholder="https://drive.google.com/file/d/..."
-                        onChange={(e) => setProjVideoUrl(e.target.value)}
-                      />
-                    </label>
-                  )}
-                </div>
-                <label className="setup-label" style={{ marginTop: 0 }}>
-                  <span>وصف مختصر (اختياري)</span>
-                  <textarea
-                    value={projDesc}
-                    maxLength={300}
-                    rows={2}
-                    placeholder="تفاصيل سريعة عن المشروع..."
-                    onChange={(e) => setProjDesc(e.target.value)}
-                  />
-                </label>
-                {projMediaType === "image" && (
-                  <label className="avatar-upload" style={{ marginBottom: 0 }}>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => void handleProjectImageChange(e)}
-                    />
-                    <span className="avatar-preview" style={{ borderRadius: 8 }}>
-                      {projImageUrl ? <img src={projImageUrl} alt="" /> : <ImagePlus size={20} />}
-                    </span>
-                    <span>
-                      <strong>{projImageUrl ? "تم اختيار صورة المشروع" : "اختر صورة للمشروع"}</strong>
-                      <small>ارفع صورة واضحة من جهازك</small>
-                    </span>
-                  </label>
-                )}
-                {projError && (
-                  <div className="auth-message error" role="alert" style={{ marginBottom: 0 }}>
-                    {projError}
-                  </div>
-                )}
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="cancel-button"
-                    disabled={projBusy}
-                    onClick={() => {
-                      const created = buildValidatedDraftProject();
-                      if (!created) return;
-                      setProjects((curr) => [...curr, created]);
-                      resetProjectDraft();
-                    }}
-                  >
-                    <Plus size={14} /> إدراج في القائمة
-                  </button>
-                  {projMediaType === "image" && projImageUrl && (
-                    <button
-                      type="button"
-                      className="cancel-button"
-                      onClick={() => setProjImageUrl(null)}
-                    >
-                      إزالة الصورة
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {editError && (
-            <div className="auth-message error" role="alert" style={{ marginTop: 14 }}>
-              {editError}
-            </div>
-          )}
-
-          <div className="dialog-actions" style={{ marginTop: 18 }}>
-            <button
-              type="button"
-              className="primary-button"
-              disabled={saving || projBusy}
-              onClick={() => void handleSaveEdit()}
-            >
-              {saving ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}
-              حفظ التعديلات
-            </button>
-            <button
-              type="button"
-              className="cancel-button"
-              disabled={saving}
-              onClick={() => {
-                resetProjectDraft();
-                setEditError("");
-                setEditing(false);
-              }}
-            >
-              إلغاء
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="profile-details">
-          <div className="profile-details-head">
-            <div>
-              <div className="person-name-row">
-                <h2>{profile.display_name}</h2>
-              </div>
-              <p>
-                @{profile.username} <span>·</span> {accountLabel}
-                {location && (
-                  <>
-                    {" "}
-                    <span>·</span> {location}
-                  </>
-                )}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="cancel-button"
-              onClick={() => {
-                resetProjectDraft();
-                setEditError("");
-                setAddingProject(false);
-                setEditing(true);
-              }}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            >
-              <Pencil size={14} /> تعديل الملف الشخصي
-            </button>
-          </div>
-
-          <div className="profile-section">
-            <h3>نبذة عني</h3>
-            {profile.bio ? (
-              <BioTextWithLinks text={profile.bio} />
-            ) : (
-              <p>لم تُضف نبذة بعد.</p>
-            )}
-            {profile.portfolio_url && (
-              <div style={{ marginTop: 10 }}>
-                <a
-                  href={profile.portfolio_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="cancel-button"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    textDecoration: "none",
-                    color: "var(--green)",
-                    fontWeight: 600,
-                  }}
-                >
-                  <Link2 size={14} />
-                  <span>رابط الأعمال / البورتفوليو</span>
-                  <ExternalLink size={13} />
-                </a>
-              </div>
-            )}
-          </div>
-
-          <div className="profile-section">
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-                marginBottom: 10,
-              }}
-            >
-              <h3 style={{ margin: 0 }}>
-                أعمالي ومشاريعي ({formatArabicNumber(savedProjects.length)} / ٣)
-              </h3>
-              {savedProjects.length < 3 && !addingProject && (
-                <button
-                  type="button"
-                  className="connect-button"
-                  onClick={() => {
-                    resetProjectDraft();
-                    setAddingProject(true);
-                  }}
-                >
-                  <Plus size={14} /> إضافة مشروع
-                </button>
-              )}
-            </div>
-
-            {savedProjects.length > 0 ? (
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                  gap: 12,
-                }}
-              >
-                {savedProjects.map((proj) => (
-                  <ProjectCard
-                    key={proj.id}
-                    project={proj}
-                    onPreviewImage={onPreviewImage}
-                    deleteDisabled={projBusy}
-                    onDelete={() => void handleDeleteStandaloneProject(proj.id)}
-                  />
-                ))}
-              </div>
-            ) : !addingProject ? (
-              <p>لم تُضف مشاريع بعد. يمكنك إضافة حتى ٣ مشاريع بصور أو فيديوهات Google Drive.</p>
-            ) : null}
-
-            {addingProject && savedProjects.length < 3 && (
-              <div
-                style={{
-                  marginTop: savedProjects.length > 0 ? 14 : 0,
-                  border: "1px dashed #d3dcd4",
-                  borderRadius: 10,
-                  padding: 14,
-                  background: "#f9faf8",
-                  display: "grid",
-                  gap: 10,
-                }}
-              >
-                <div className="selection-grid" style={{ gap: 8 }}>
-                  <button
-                    type="button"
-                    className={`selection-chip ${projMediaType === "image" ? "selected" : ""}`}
-                    onClick={() => {
-                      setProjMediaType("image");
-                      setProjVideoUrl("");
-                      setProjError("");
-                    }}
-                  >
-                    <ImagePlus size={14} /> صورة
-                  </button>
-                  <button
-                    type="button"
-                    className={`selection-chip ${projMediaType === "video" ? "selected" : ""}`}
-                    onClick={() => {
-                      setProjMediaType("video");
-                      setProjImageUrl(null);
-                      setProjError("");
-                    }}
-                  >
-                    <Video size={14} /> فيديو
-                  </button>
-                </div>
-                <div className="setup-fields" style={{ marginBottom: 0 }}>
-                  <label style={projMediaType === "image" ? { gridColumn: "1 / -1" } : undefined}>
-                    <span>عنوان المشروع</span>
-                    <input
-                      value={projTitle}
-                      maxLength={80}
-                      placeholder="مثال: موقع تعريفي لشركة"
-                      onChange={(e) => setProjTitle(e.target.value)}
-                    />
-                  </label>
-                  {projMediaType === "video" && (
-                    <label>
-                      <span>رابط فيديو من Google Drive</span>
-                      <input
-                        value={projVideoUrl}
-                        maxLength={300}
-                        dir="ltr"
-                        placeholder="https://drive.google.com/file/d/..."
-                        onChange={(e) => setProjVideoUrl(e.target.value)}
-                      />
-                    </label>
-                  )}
-                </div>
-                <label className="setup-label" style={{ marginTop: 0 }}>
-                  <span>وصف مختصر (اختياري)</span>
-                  <textarea
-                    value={projDesc}
-                    maxLength={300}
-                    rows={2}
-                    placeholder="تفاصيل سريعة عن المشروع..."
-                    onChange={(e) => setProjDesc(e.target.value)}
-                  />
-                </label>
-                {projMediaType === "image" && (
-                  <label className="avatar-upload" style={{ marginBottom: 0 }}>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => void handleProjectImageChange(e)}
-                    />
-                    <span className="avatar-preview" style={{ borderRadius: 8 }}>
-                      {projImageUrl ? <img src={projImageUrl} alt="" /> : <ImagePlus size={20} />}
-                    </span>
-                    <span>
-                      <strong>{projImageUrl ? "تم اختيار صورة المشروع" : "اختر صورة للمشروع"}</strong>
-                      <small>ارفع صورة واضحة من جهازك</small>
-                    </span>
-                  </label>
-                )}
-                {projError && (
-                  <div className="auth-message error" role="alert" style={{ marginBottom: 0 }}>
-                    {projError}
-                  </div>
-                )}
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={projBusy}
-                    onClick={() => void handleAddStandaloneProject()}
-                  >
-                    {projBusy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}
-                    حفظ المشروع
-                  </button>
-                  {projMediaType === "image" && projImageUrl && (
-                    <button
-                      type="button"
-                      className="cancel-button"
-                      onClick={() => setProjImageUrl(null)}
-                    >
-                      إزالة الصورة
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="cancel-button"
-                    disabled={projBusy}
-                    onClick={() => {
-                      resetProjectDraft();
-                      setAddingProject(false);
-                    }}
-                  >
-                    إلغاء
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="profile-section">
-            <h3>المهارات</h3>
-            <div className="skill-list">
-              {profile.skills.length > 0 ? (
-                profile.skills.map((skill) => <span key={skill}>{skill}</span>)
-              ) : (
-                <span>لم تُضف مهارات بعد</span>
-              )}
-            </div>
-          </div>
-          <div className="profile-section">
-            <h3>الخبرة</h3>
-            <p>{experienceLabel(profile.experience_level)}</p>
-          </div>
-          <div className="profile-section">
-            <h3>الفرص التي تهمني</h3>
-            <div className="skill-list">
-              {profile.interests.map((interest) => (
-                <span key={interest}>{interest}</span>
-              ))}
-            </div>
-          </div>
-          <div className="profile-section beginner-tip">
-            <span>لا تحتاج إلى سيرة ذاتية أو خبرة سابقة للبدء — شارك ما تعرفه الآن.</span>
-          </div>
+          </section>
         </div>
       )}
-    </section>
-  );
-}
 
-function ProfilePreviewDialog({
-  member,
-  currentUserId,
-  isSuperUser,
-  outgoingStatus,
-  onClose,
-  onConnect,
-  onOpenMessages,
-  onPreviewImage,
-}: {
-  member: DakhlProfile;
-  currentUserId: string;
-  isSuperUser: boolean;
-  outgoingStatus?: ConnectionRequestStatus;
-  onClose: () => void;
-  onConnect: (member: DakhlProfile) => void;
-  onOpenMessages: () => void;
-  onPreviewImage: (url: string, title: string) => void;
-}) {
-  const location = [member.city, member.governorate].filter(Boolean).join("، ") || "غير محدد";
-  const isSelf = member.id === currentUserId;
-  const [subcollectionProjects, setSubcollectionProjects] = useState<PortfolioProject[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setSubcollectionProjects([]);
-    void fetchProfileSubcollectionProjects(member.id, isSelf || isSuperUser)
-      .then((items) => {
-        if (!cancelled) setSubcollectionProjects(items);
-      })
-      .catch((error: unknown) => {
-        console.error("Failed loading member subcollection projects:", error);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [member.id, isSelf, isSuperUser]);
-
-  const projects = useMemo(() => {
-    const byId = new Map<string, PortfolioProject>();
-    for (const item of member.projects ?? []) byId.set(item.id, item);
-    for (const item of subcollectionProjects) byId.set(item.id, item);
-    return Array.from(byId.values()).slice(0, 3);
-  }, [member.projects, subcollectionProjects]);
-
-  return (
-    <div
-      className="dialog-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        className="dialog-card"
-        role="dialog"
-        aria-modal="true"
-        style={{ maxWidth: 620, maxHeight: "86vh", overflowY: "auto" }}
-      >
-        <button className="dialog-close" onClick={onClose} aria-label="إغلاق" style={{ zIndex: 2 }}>
-          <X size={19} />
-        </button>
-
-        {member.cover_url && (
-          <div
-            style={{
-              height: 112,
-              margin: "-24px -24px 14px",
-              borderRadius: "4px 16px 0 0",
-              overflow: "hidden",
-              background: "#dfe8cf",
-            }}
+      {selectedWorkForDetail && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedWorkForDetail(null);
+          }}
+        >
+          <section
+            className="dialog-card dp-card"
+            role="dialog"
+            aria-modal="true"
+            style={{ maxWidth: 520, fontFamily: "Cairo, system-ui, sans-serif", color: "#173D31" }}
           >
-            <img
-              src={member.cover_url}
-              alt={`غلاف ${member.display_name}`}
-              onClick={() => onPreviewImage(member.cover_url!, `غلاف ${member.display_name}`)}
-              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", cursor: "pointer" }}
-            />
-          </div>
-        )}
-
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-          <div className="person-avatar blue" style={{ overflow: "hidden", width: 52, height: 52 }}>
-            {member.avatar_url ? (
-              <img
-                src={member.avatar_url}
-                alt={member.display_name}
-                onClick={() => onPreviewImage(member.avatar_url!, member.display_name)}
-                style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%", cursor: "pointer" }}
-              />
-            ) : (
-              getInitials(member.display_name)
+            <div className="dp-h">
+              <b>{selectedWorkForDetail.title}</b>
+              <button
+                type="button"
+                className="dp-back-circle"
+                onClick={() => setSelectedWorkForDetail(null)}
+                aria-label="إغلاق"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {selectedWorkForDetail.image_url && (
+              <div style={{ borderRadius: 14, overflow: "hidden", background: "#F2F3ED" }}>
+                <img
+                  src={selectedWorkForDetail.image_url}
+                  alt={selectedWorkForDetail.title}
+                  onClick={() =>
+                    onPreviewImage(selectedWorkForDetail.image_url!, selectedWorkForDetail.title)
+                  }
+                  style={{ width: "100%", maxHeight: 320, objectFit: "cover", display: "block", cursor: "pointer" }}
+                />
+              </div>
             )}
-          </div>
-          <div>
-            <h2 style={{ margin: 0 }}>{member.display_name}</h2>
-            <p className="dialog-description" style={{ margin: "2px 0 0" }}>
-              @{member.username} · {experienceLabel(member.experience_level)} · {location}
-            </p>
-          </div>
-        </div>
-
-        <div className="profile-section" style={{ paddingTop: 10 }}>
-          <h3>نبذة</h3>
-          {member.bio ? <BioTextWithLinks text={member.bio} /> : <p>لا توجد نبذة مضافة.</p>}
-          {member.portfolio_url && (
-            <div style={{ marginTop: 10 }}>
-              <a
-                href={member.portfolio_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="cancel-button"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  textDecoration: "none",
-                  color: "var(--green)",
-                  fontWeight: 600,
+            {selectedWorkForDetail.video_drive_url && (
+              <div style={{ borderRadius: 14, overflow: "hidden", aspectRatio: "16 / 9", background: "#173D31" }}>
+                <iframe
+                  src={selectedWorkForDetail.video_drive_url}
+                  title={selectedWorkForDetail.title}
+                  allow="autoplay; fullscreen"
+                  sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+                  referrerPolicy="no-referrer"
+                  style={{ width: "100%", height: "100%", border: 0, display: "block" }}
+                />
+              </div>
+            )}
+            {selectedWorkForDetail.description && (
+              <p style={{ margin: 0, fontSize: 14, color: "#55665E", lineHeight: 1.7 }}>
+                {selectedWorkForDetail.description}
+              </p>
+            )}
+            <div style={{ display: "flex", gap: 10 }}>
+              <button
+                type="button"
+                className="dp-ed dp-outline"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  if (!selectedWorkForDetail.is_featured && featuredCount >= 3) {
+                    onNotify("يمكنك تمييز ٣ أعمال بحد أقصى.");
+                    return;
+                  }
+                  toggleFeaturedProject(selectedWorkForDetail.id);
+                  setSelectedWorkForDetail((curr) =>
+                    curr ? { ...curr, is_featured: !curr.is_featured } : null,
+                  );
                 }}
               >
-                <Link2 size={14} />
-                <span>رابط الأعمال / البورتفوليو</span>
-                <ExternalLink size={13} />
-              </a>
+                <Star
+                  size={15}
+                  fill={selectedWorkForDetail.is_featured ? "#173D31" : "none"}
+                  color="#173D31"
+                />
+                {selectedWorkForDetail.is_featured ? "إلغاء التمييز" : "تمييز العمل"}
+              </button>
+              <button
+                type="button"
+                className="dp-ed"
+                style={{ color: "#8d5149" }}
+                onClick={() => handleDeleteProject(selectedWorkForDetail.id)}
+              >
+                <Trash2 size={15} />
+                حذف
+              </button>
             </div>
-          )}
+          </section>
         </div>
-
-        {member.skills.length > 0 && (
-          <div className="profile-section">
-            <h3>المهارات</h3>
-            <div className="skill-list">
-              {member.skills.map((skill) => (
-                <span key={skill}>{skill}</span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="profile-section" style={{ borderBottom: 0 }}>
-          <h3 style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <FolderKanban size={14} />
-            أعمال ومشاريع ({formatArabicNumber(projects.length)})
-          </h3>
-          {projects.length > 0 ? (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))",
-                gap: 12,
-                marginTop: 10,
-              }}
-            >
-              {projects.map((proj) => (
-                <ProjectCard key={proj.id} project={proj} onPreviewImage={onPreviewImage} />
-              ))}
-            </div>
-          ) : (
-            <p>لم يُضف مشاريع بعد.</p>
-          )}
-        </div>
-
-        <div className="dialog-actions">
-          {!isSuperUser && !isSelf && outgoingStatus === "accepted" && (
-            <button type="button" className="primary-button" onClick={onOpenMessages}>
-              تم القبول · فتح المحادثات <ArrowLeft size={15} />
-            </button>
-          )}
-          {!isSuperUser && !isSelf && outgoingStatus === "pending" && (
-            <span className="notif-status-tag pending" style={{ flex: 1, justifyContent: "center" }}>
-              تم إرسال طلب التواصل — بانتظار الرد
-            </span>
-          )}
-          {!isSuperUser && !isSelf && outgoingStatus !== "accepted" && outgoingStatus !== "pending" && (
-            <button type="button" className="primary-button" onClick={() => onConnect(member)}>
-              تواصل مع {member.display_name} <ArrowLeft size={15} />
-            </button>
-          )}
-          <button type="button" className="cancel-button" onClick={onClose}>
-            إغلاق
-          </button>
-        </div>
-      </section>
+      )}
     </div>
   );
 }

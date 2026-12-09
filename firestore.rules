@@ -44,7 +44,7 @@ service cloud.firestore {
     function isValidProject(proj) {
       return proj is map
         && proj.keys().hasAll(['id', 'title'])
-        && proj.keys().hasOnly(['id', 'title', 'description', 'image_url', 'video_drive_url'])
+        && proj.keys().hasOnly(['id', 'title', 'description', 'image_url', 'video_drive_url', 'is_featured', 'sort_order'])
         && proj.id is string
         && isValidId(proj.id)
         && proj.title is string
@@ -53,6 +53,8 @@ service cloud.firestore {
         && (!('description' in proj) || proj.description == null || (proj.description is string && proj.description.size() <= 300))
         && (!('image_url' in proj) || proj.image_url == null || (proj.image_url is string && proj.image_url.size() >= 24 && proj.image_url.size() <= 180000))
         && (!('video_drive_url' in proj) || proj.video_drive_url == null || (proj.video_drive_url is string && proj.video_drive_url.size() <= 300 && proj.video_drive_url.matches('^https://drive\\.google\\.com/file/d/[a-zA-Z0-9_\\-]+/preview$')))
+        && (!('is_featured' in proj) || proj.is_featured is bool)
+        && (!('sort_order' in proj) || (proj.sort_order is int && proj.sort_order >= 0 && proj.sort_order <= 100))
         && (
           (('image_url' in proj && proj.image_url != null) && (!('video_drive_url' in proj) || proj.video_drive_url == null))
           || (('video_drive_url' in proj && proj.video_drive_url != null) && (!('image_url' in proj) || proj.image_url == null))
@@ -68,6 +70,8 @@ service cloud.firestore {
           'description',
           'image_url',
           'video_drive_url',
+          'is_featured',
+          'sort_order',
           'isPublic',
           'createdAt',
           'updatedAt'
@@ -84,6 +88,8 @@ service cloud.firestore {
         && (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 300))
         && (!('image_url' in data) || data.image_url == null || (data.image_url is string && data.image_url.size() >= 24 && data.image_url.size() <= 180000))
         && (!('video_drive_url' in data) || data.video_drive_url == null || (data.video_drive_url is string && data.video_drive_url.size() <= 300 && data.video_drive_url.matches('^https://drive\\.google\\.com/file/d/[a-zA-Z0-9_\\-]+/preview$')))
+        && (!('is_featured' in data) || data.is_featured is bool)
+        && (!('sort_order' in data) || (data.sort_order is int && data.sort_order >= 0 && data.sort_order <= 100))
         && (
           (('image_url' in data && data.image_url != null) && (!('video_drive_url' in data) || data.video_drive_url == null))
           || (('video_drive_url' in data && data.video_drive_url != null) && (!('image_url' in data) || data.image_url == null))
@@ -109,6 +115,7 @@ service cloud.firestore {
           'id',
           'username',
           'display_name',
+          'job_title',
           'avatar_url',
           'cover_url',
           'governorate',
@@ -120,6 +127,11 @@ service cloud.firestore {
           'profile_completed',
           'skills',
           'interests',
+          'available_for_work',
+          'work_types',
+          'offers_services',
+          'seeking_work',
+          'messaging_privacy',
           'has_balance',
           'wallet_priority',
           'review_score',
@@ -135,6 +147,7 @@ service cloud.firestore {
         && data.display_name is string
         && data.display_name.size() >= 2
         && data.display_name.size() <= 80
+        && (!('job_title' in data) || data.job_title == null || (data.job_title is string && data.job_title.size() <= 100))
         && (!('avatar_url' in data) || data.avatar_url == null || (data.avatar_url is string && data.avatar_url.size() <= 50000))
         && (!('cover_url' in data) || data.cover_url == null || (data.cover_url is string && data.cover_url.size() >= 24 && data.cover_url.size() <= 165000))
         && (!('governorate' in data) || data.governorate == null || (data.governorate is string && data.governorate.size() <= 80))
@@ -161,6 +174,15 @@ service cloud.firestore {
         && data.interests[0] is string
         && data.interests[0].size() >= 1
         && data.interests[0].size() <= 60
+        && (!('available_for_work' in data) || data.available_for_work is bool)
+        && (!('work_types' in data) || (
+          data.work_types is list
+          && data.work_types.size() <= 3
+          && (data.work_types.size() == 0 || (data.work_types[0] is string && data.work_types[0] in ['freelance', 'part_time', 'full_time']))
+        ))
+        && (!('offers_services' in data) || data.offers_services is bool)
+        && (!('seeking_work' in data) || data.seeking_work is bool)
+        && (!('messaging_privacy' in data) || (data.messaging_privacy is string && data.messaging_privacy in ['everyone', 'verified', 'none']))
         && (!('has_balance' in data) || data.has_balance is bool)
         && (!('wallet_priority' in data) || (data.wallet_priority is int && data.wallet_priority >= 0 && data.wallet_priority <= 1000000100))
         && (!('review_score' in data) || (data.review_score is number && data.review_score >= 0 && data.review_score <= 5))
@@ -771,6 +793,7 @@ service cloud.firestore {
                 isOwner(userId)
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'display_name',
+                  'job_title',
                   'avatar_url',
                   'cover_url',
                   'governorate',
@@ -781,6 +804,11 @@ service cloud.firestore {
                   'experience_level',
                   'skills',
                   'interests',
+                  'available_for_work',
+                  'work_types',
+                  'offers_services',
+                  'seeking_work',
+                  'messaging_privacy',
                   'updatedAt'
                 ])
               )
@@ -789,6 +817,7 @@ service cloud.firestore {
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'username',
                   'display_name',
+                  'job_title',
                   'avatar_url',
                   'cover_url',
                   'governorate',
@@ -799,6 +828,11 @@ service cloud.firestore {
                   'experience_level',
                   'skills',
                   'interests',
+                  'available_for_work',
+                  'work_types',
+                  'offers_services',
+                  'seeking_work',
+                  'messaging_privacy',
                   'updatedAt'
                 ])
                 && existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
@@ -815,6 +849,7 @@ service cloud.firestore {
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'username',
                   'display_name',
+                  'job_title',
                   'avatar_url',
                   'cover_url',
                   'governorate',
@@ -826,6 +861,11 @@ service cloud.firestore {
                   'profile_completed',
                   'skills',
                   'interests',
+                  'available_for_work',
+                  'work_types',
+                  'offers_services',
+                  'seeking_work',
+                  'messaging_privacy',
                   'account_type',
                   'updatedAt'
                 ])
@@ -905,7 +945,23 @@ service cloud.firestore {
             !('account_type' in get(/databases/$(database)/documents/profiles/$(userId)).data)
             || get(/databases/$(database)/documents/profiles/$(userId)).data.account_type != 'client'
           );
-        allow update: if false;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isOwner(userId)
+          && resource != null
+          && isValidProfileProjectDoc(incoming(), userId, projectId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'description',
+            'is_featured',
+            'sort_order',
+            'updatedAt'
+          ]);
         allow delete: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(projectId)
