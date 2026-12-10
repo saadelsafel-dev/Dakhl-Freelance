@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   documentId,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -19,11 +20,9 @@ import {
   ArrowRight,
   ArrowUpLeft,
   Bell,
-  BellRing,
   BriefcaseBusiness,
   Camera,
   Check,
-  CheckCheck,
   CheckCircle2,
   CircleHelp,
   Clock,
@@ -45,7 +44,6 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Send,
   ShieldCheck,
   Star,
   Trash2,
@@ -205,18 +203,6 @@ const baseNavItems: { id: Section; label: string; icon: typeof House }[] = [
 const DIRECTORY_PAGE_SIZE = 24;
 const DIRECTORY_CACHE_TTL_MS = 5 * 60 * 1000;
 
-const sectionTitles: Record<Section, string> = {
-  home: "الرئيسية",
-  discover: "اكتشف أشخاصًا",
-  opportunities: "فرص مناسبة لك",
-  messages: "رسائلك",
-  assign: "تعيين",
-  notifications: "الإشعارات وطلبات العملاء",
-  wallet: "محفظتك",
-  profile: "ملفي الشخصي",
-  admin: "إدارة المحافظ والشحن",
-};
-
 function App({
   profile,
   onSignOut,
@@ -240,6 +226,7 @@ function App({
     Record<string, { text: string; createdAtMs: number }>
   >({});
   const [activeChat, setActiveChat] = useState<string | null>(null);
+  const [chatMobileView, setChatMobileView] = useState<"list" | "chat">("list");
   const [toast, setToast] = useState("");
   const effectiveSectionRef = useRef<Section>("home");
   const effectiveActiveChatRef = useRef<string | null>(null);
@@ -1050,6 +1037,9 @@ function App({
       );
       return;
     }
+    if (target === "messages") {
+      setChatMobileView("list");
+    }
     setSection(target);
   };
 
@@ -1060,6 +1050,59 @@ function App({
     }
     setViewedProfile(member);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const resolvePartnerProfile = async (
+    partnerId: string,
+    fallback?: { name: string; username: string },
+  ): Promise<DakhlProfile | null> => {
+    if (partnerId === profile.id) return profile;
+    const cached =
+      fundedProfiles.find((p) => p.id === partnerId) ??
+      adminProfiles.find((p) => p.id === partnerId);
+    if (cached) return cached;
+    try {
+      const snap = await getDoc(doc(db, "profiles", partnerId));
+      if (snap.exists()) {
+        return mapProfileDoc(snap.id, snap.data());
+      }
+    } catch {
+      // Fallback below if profile lookup fails
+    }
+    if (fallback) {
+      return {
+        id: partnerId,
+        username: fallback.username,
+        display_name: fallback.name,
+        avatar_url: null,
+        governorate: null,
+        city: null,
+        bio: null,
+        experience_level: null,
+        profile_completed: true,
+        skills: [],
+        interests: [],
+      };
+    }
+    return null;
+  };
+
+  const openPartnerProfileById = async (partnerId: string) => {
+    const member = await resolvePartnerProfile(partnerId);
+    if (!member) {
+      showToast("تعذر تحميل الملف الشخصي حاليًا.");
+      return;
+    }
+    openMemberProfile(member);
+  };
+
+  const reconnectPartnerByThread = async (thread: ChatThread) => {
+    const member = await resolvePartnerProfile(thread.partnerId, {
+      name: thread.name,
+      username: thread.partnerUsername,
+    });
+    if (!member) return;
+    openConnection(member);
   };
 
   const effectiveActiveChatId = useMemo(() => {
@@ -1191,6 +1234,7 @@ function App({
       if (match) setActiveChat(match.id);
     }
     navigateTo("messages");
+    setChatMobileView("chat");
   };
 
   const handleMarkNotifRead = async (notifId: string) => {
@@ -1344,8 +1388,24 @@ function App({
     }
   };
 
+  const isMatchSection = true;
+  const isActiveMobileChat =
+    effectiveSection === "messages" &&
+    !viewedProfile &&
+    chatMobileView === "chat" &&
+    Boolean(activeThread);
+
+  const partnerProfilesById = useMemo(() => {
+    const map: Record<string, DakhlProfile> = {};
+    for (const p of fundedProfiles) map[p.id] = p;
+    for (const p of adminProfiles) map[p.id] = p;
+    return map;
+  }, [fundedProfiles, adminProfiles]);
+
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell ${isMatchSection ? "app-shell--match" : ""} ${isActiveMobileChat ? "app-shell--chat-active" : ""}`}
+    >
       <header className="topbar">
         <button className="brand" onClick={() => navigateTo("home")} aria-label="العودة للرئيسية">
           <span className="brand-logo-window">
@@ -1495,7 +1555,13 @@ function App({
       </header>
 
       <div
-        className={`page-layout ${effectiveSection === "profile" || viewedProfile ? "page-layout--profile" : ""}`}
+        className={`page-layout ${
+          effectiveSection === "profile" || viewedProfile
+            ? "page-layout--profile"
+            : isMatchSection
+              ? "page-layout--wide"
+              : ""
+        }`}
       >
         <aside className="right-sidebar">
           <div className="sidebar-profile">
@@ -1591,24 +1657,14 @@ function App({
         </aside>
 
         <main
-          className={`main-content ${effectiveSection === "profile" || viewedProfile ? "main-content--profile" : ""}`}
+          className={`main-content ${
+            effectiveSection === "profile" || viewedProfile
+              ? "main-content--profile"
+              : effectiveSection === "messages"
+                ? "main-content--messages"
+                : "main-content--wide"
+          }`}
         >
-          {effectiveSection !== "profile" && !viewedProfile && (
-            <div className="mobile-greeting">
-              <h1>أهلًا، {profile.display_name}</h1>
-            </div>
-          )}
-          {effectiveSection !== "home" && effectiveSection !== "profile" && !viewedProfile && (
-            <div className="content-heading">
-              <div>
-                <h1>
-                  {isLocked && effectiveSection === "wallet"
-                    ? "تفعيل الحساب والمحفظة"
-                    : sectionTitles[effectiveSection]}
-                </h1>
-              </div>
-            </div>
-          )}
 
           {!walletReady && !isSuperUser && !isClient ? (
             <div className="empty-state">جارٍ التحقق من حالة المحفظة...</div>
@@ -1652,6 +1708,10 @@ function App({
               {effectiveSection === "home" && (
                 <HomeContent
                   profile={profile}
+                  wallet={wallet}
+                  isSuperUser={isSuperUser}
+                  isClient={isClient}
+                  pendingAdminCount={pendingAdminCount}
                   search={search}
                   setSearch={setSearch}
                   activeFilter={activeFilter}
@@ -1667,6 +1727,7 @@ function App({
                   setSaved={setSaved}
                   onPublish={openPublish}
                   onOpenOpportunity={() => navigateTo("opportunities")}
+                  onTopup={() => setDialog("topup")}
                 />
               )}
               {effectiveSection === "discover" && (
@@ -1681,6 +1742,7 @@ function App({
                   onConnect={(member) => openConnection(member)}
                   onOpenMessages={(partnerId?: string) => openChatThread(undefined, partnerId)}
                   onPreviewProfile={openMemberProfile}
+                  onPublish={openPublish}
                   saved={saved}
                   setSaved={setSaved}
                   hasMore={directoryHasMore}
@@ -1689,14 +1751,20 @@ function App({
                 />
               )}
               {effectiveSection === "opportunities" && (
-                <OpportunitiesContent onSave={(title) => showToast(`تم حفظ «${title}» للمراجعة`)} />
+                <OpportunitiesContent
+                  onSave={(title) => showToast(`تم حفظ «${title}» للمراجعة`)}
+                  onPublish={openPublish}
+                />
               )}
               {effectiveSection === "messages" && (
                 <MessagesContent
                   currentUserId={profile.id}
                   chats={acceptedThreads}
+                  partnerProfilesById={partnerProfilesById}
                   activeChat={effectiveActiveChatId}
                   setActiveChat={setActiveChat}
+                  mobileView={chatMobileView}
+                  setMobileView={setChatMobileView}
                   messages={chatMessages}
                   loadingMessages={chatLoading}
                   messageText={messageText}
@@ -1704,6 +1772,8 @@ function App({
                   sendingMessage={sendingMessage}
                   dealActionBusyId={dealActionBusyId}
                   onSend={() => void sendMessage()}
+                  onOpenPartnerProfile={(partnerId) => void openPartnerProfileById(partnerId)}
+                  onReconnectPartner={(thread) => void reconnectPartnerByThread(thread)}
                   onMarkNotDelivered={(req) => void handleMarkNotDeliveredYet(req)}
                   onConfirmDelivery={(req) => void handleConfirmDelivery(req)}
                   onCancelDeal={(req) => void handleCancelDeal(req)}
@@ -1723,6 +1793,7 @@ function App({
                   onConnect={(member) => openConnection(member)}
                   onOpenMessages={(partnerId?: string) => openChatThread(undefined, partnerId)}
                   onPreviewProfile={openMemberProfile}
+                  onPublish={openPublish}
                   onOpenManualCredit={setManualCreditTarget}
                   hasMore={directoryHasMore}
                   loadingMore={directoryLoading}
@@ -1734,6 +1805,7 @@ function App({
                   currentUserId={profile.id}
                   notifications={notifications}
                   requestsById={requestsById}
+                  partnerProfilesById={partnerProfilesById}
                   checkInPendingThreads={checkInPendingThreads}
                   respondingRequestId={respondingRequestId}
                   browserNotifPermission={browserNotifPermission}
@@ -2042,6 +2114,10 @@ function App({
 
 function HomeContent(props: {
   profile: DakhlProfile;
+  wallet: WalletRecord;
+  isSuperUser: boolean;
+  isClient: boolean;
+  pendingAdminCount: number;
   search: string;
   setSearch: (value: string) => void;
   activeFilter: string;
@@ -2057,6 +2133,7 @@ function HomeContent(props: {
   setSaved: (value: string[] | ((current: string[]) => string[])) => void;
   onPublish: () => void;
   onOpenOpportunity: () => void;
+  onTopup: () => void;
 }) {
   const filters = DIRECTORY_CATEGORIES.slice(0, 6).map((item) => item.id);
   const profileLocation =
@@ -2067,80 +2144,135 @@ function HomeContent(props: {
       : props.profile.interests.slice(0, 3);
 
   return (
-    <>
-      <section className="welcome-banner">
-        <div className="welcome-copy">
+    <section className="dd-page">
+      <div className="dd-header">
+        <h1>أهلًا، {props.profile.display_name}</h1>
+        <button type="button" className="dd-add-btn" onClick={props.onPublish}>
+          + أضف فرصة
+        </button>
+      </div>
+
+      <section className="dh-hero">
+        <div className="dh-hero-copy">
           <h2>من مهارتك، يبدأ دخلُك.</h2>
           <p>فرص عمل ومشاريع تناسب مهاراتك.</p>
-          <div className="welcome-actions">
-            <button className="banner-primary" onClick={() => props.setSection("opportunities")}>
+          <div className="dh-hero-actions">
+            <button
+              type="button"
+              className="dh-hero-btn-primary"
+              onClick={() => props.setSection("opportunities")}
+            >
               شاهد الفرص <ArrowLeft size={16} />
             </button>
-            <button className="banner-link" onClick={props.onPublish}>
+            <button type="button" className="dh-hero-btn-ghost" onClick={props.onPublish}>
               <Plus size={15} /> أضف فرصة
             </button>
           </div>
         </div>
-        <div className="banner-art" aria-label="ملخص ملفك الشخصي">
-          <div
-            className="opportunity-ticket"
-            role="button"
-            tabIndex={0}
-            onClick={() => props.setSection("profile")}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                props.setSection("profile");
-              }
-            }}
-            style={{ cursor: "pointer" }}
-          >
-            <div className="ticket-top">
-              <span className="ticket-mark">{getInitials(props.profile.display_name)}</span>
-              <span className="ticket-status">{experienceLabel(props.profile.experience_level)}</span>
-            </div>
-            <span className="ticket-caption">{profileLocation}</span>
-            <strong>{props.profile.display_name}</strong>
-            <div className="ticket-skills">
+
+        <button
+          type="button"
+          className="dh-ticket"
+          aria-label="ملخص ملفك الشخصي"
+          onClick={() => props.setSection("profile")}
+        >
+          <div className="dh-ticket-head">
+            <span className="dh-ticket-avatar">
+              {props.profile.avatar_url ? (
+                <img src={props.profile.avatar_url} alt="" />
+              ) : (
+                getInitials(props.profile.display_name)
+              )}
+            </span>
+            <span className="dh-ticket-level">{experienceLabel(props.profile.experience_level)}</span>
+          </div>
+          <span className="dh-ticket-loc">{profileLocation}</span>
+          <strong className="dh-ticket-name">{props.profile.display_name}</strong>
+          {badgeItems.length > 0 && (
+            <div className="dh-ticket-skills">
               {badgeItems.map((item) => (
                 <span key={item}>{item}</span>
               ))}
             </div>
-            <div className="ticket-bottom">
-              <span dir="ltr">@{props.profile.username}</span>
-              <ArrowLeft size={15} />
-            </div>
+          )}
+          <div className="dh-ticket-foot">
+            <span dir="ltr">@{props.profile.username}</span>
+            <ArrowLeft size={15} />
           </div>
-        </div>
+        </button>
       </section>
 
-      <section className="section-block">
-        <div className="section-title-row">
+      <div className="dh-account-strip">
+        <div className="dh-account-info">
+          <span className="dn-avatar dn-avatar--lime" aria-hidden="true">
+            <Wallet size={20} />
+          </span>
+          <div className="dh-account-copy">
+            <strong>
+              {props.isSuperUser
+                ? `حساب الإدارة · ${formatArabicNumber(props.pendingAdminCount)} طلبات قيد المراجعة`
+                : props.isClient
+                  ? "حساب صاحب مشروع (عميل) · التصفح والتواصل متاحان مباشرة"
+                  : `رصيد المحفظة: ${formatArabicNumber(props.wallet.balance_egp)} ج.م · ${formatArabicNumber(props.wallet.remaining_transactions)} معاملة متاحة`}
+            </strong>
+            <span>بياناتك الخاصة، مثل رقم هاتفك، لا تظهر على ملفك العام.</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="dn-btn-outline"
+          onClick={() =>
+            props.isSuperUser
+              ? props.setSection("admin")
+              : props.isClient
+                ? props.setSection("assign")
+                : props.onTopup()
+          }
+        >
+          {props.isSuperUser
+            ? "إدارة الطلبات"
+            : props.isClient
+              ? "تصفح المستقلين"
+              : "طلب شحن رصيد"}
+        </button>
+      </div>
+
+      <section className="dh-section">
+        <div className="dh-section-head">
           <h2>أشخاص قد يهمّك التعرف عليهم</h2>
-          <button className="text-link" onClick={() => props.setSection("discover")}>
+          <button
+            type="button"
+            className="dh-section-link"
+            onClick={() => props.setSection("discover")}
+          >
             اكتشف الجميع <ArrowLeft size={15} />
           </button>
         </div>
-        <div className="filter-row" style={{ flexWrap: "wrap" }}>
-          <label className="inline-search">
-            <Search size={16} />
-            <input
-              value={props.search}
-              onChange={(event) => props.setSearch(event.target.value)}
-              placeholder="ابحث بالاسم أو المهارة"
-            />
-          </label>
+
+        <div className="dd-search-row">
+          <input
+            className="dd-search-input"
+            aria-label="ابحث بالاسم أو المهارة"
+            value={props.search}
+            onChange={(event) => props.setSearch(event.target.value)}
+            placeholder="ابحث بالاسم أو المهارة"
+          />
+        </div>
+
+        <div className="dd-cats">
           {filters.map((filter) => (
             <button
               key={filter}
-              className={`filter-chip ${props.activeFilter === filter ? "selected" : ""}`}
+              type="button"
+              className={`dd-cat-btn ${props.activeFilter === filter ? "selected" : ""}`}
               onClick={() => props.setActiveFilter(filter)}
             >
               {filter}
             </button>
           ))}
         </div>
-        <div className="people-grid">
+
+        <div className="dd-grid">
           {props.filteredMembers.slice(0, 3).map((member) => (
             <MemberDirectoryCard
               key={member.id}
@@ -2161,39 +2293,43 @@ function HomeContent(props: {
             />
           ))}
           {props.filteredMembers.length === 0 && (
-            <div className="empty-state">
+            <div className="dn-empty" style={{ gridColumn: "1 / -1" }}>
               {props.loadingMembers
                 ? "جارٍ تحميل المستقلين..."
                 : props.search.trim() || props.activeFilter !== "الكل"
-                ? "لا توجد نتائج مطابقة. جرّب كلمة بحث أخرى."
-                : "لا يوجد أعضاء متاحون للعرض حاليًا."}
+                  ? "لا توجد نتائج مطابقة. جرّب كلمة بحث أخرى."
+                  : "لا يوجد أعضاء متاحون للعرض حاليًا."}
             </div>
           )}
         </div>
       </section>
 
-      <section className="section-block opportunity-preview">
-        <div className="section-title-row">
+      <section className="dh-section">
+        <div className="dh-section-head">
           <h2>فرص بدأت للتو</h2>
-          <button className="text-link" onClick={() => props.setSection("opportunities")}>
+          <button
+            type="button"
+            className="dh-section-link"
+            onClick={() => props.setSection("opportunities")}
+          >
             كل الفرص <ArrowLeft size={15} />
           </button>
         </div>
         {opportunities.length > 0 ? (
-          opportunities
-            .slice(0, 2)
-            .map((opportunity) => (
+          <div className="do-list">
+            {opportunities.slice(0, 2).map((opportunity) => (
               <OpportunityRow
                 key={opportunity.id}
                 opportunity={opportunity}
                 onOpen={props.onOpenOpportunity}
               />
-            ))
+            ))}
+          </div>
         ) : (
-          <div className="empty-state">لا توجد فرص منشورة حاليًا.</div>
+          <div className="dn-empty">لا توجد فرص منشورة حاليًا.</div>
         )}
       </section>
-    </>
+    </section>
   );
 }
 
@@ -2208,70 +2344,256 @@ function DiscoverContent(props: {
   onConnect: (member: DakhlProfile) => void;
   onOpenMessages: (partnerId?: string) => void;
   onPreviewProfile: (member: DakhlProfile) => void;
+  onPublish: () => void;
   saved: string[];
   setSaved: (value: string[] | ((current: string[]) => string[])) => void;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
 }) {
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [cityFilter, setCityFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<"best" | "projects" | "newest">("best");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  const cityOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const member of props.members) {
+      const city = [member.city, member.governorate].filter(Boolean).join("، ").trim();
+      if (city) unique.add(city);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, "ar"));
+  }, [props.members]);
+
+  const displayedMembers = useMemo(() => {
+    let list = props.members.filter((member) => {
+      if (onlyAvailable && member.available_for_work === false) return false;
+      if (cityFilter !== "all") {
+        const city = [member.city, member.governorate].filter(Boolean).join("، ").trim();
+        if (city !== cityFilter) return false;
+      }
+      return true;
+    });
+    if (sortBy === "projects") {
+      list = [...list].sort((a, b) => (b.projects?.length ?? 0) - (a.projects?.length ?? 0));
+    } else if (sortBy === "newest") {
+      list = [...list].sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+    }
+    return list;
+  }, [props.members, onlyAvailable, cityFilter, sortBy]);
+
   return (
-    <section className="section-block discover-page" style={{ marginTop: 0 }}>
-      <div className="discover-toolbar">
-        <div className="filter-row" style={{ flexWrap: "wrap", width: "100%" }}>
-          <label className="inline-search">
-            <Search size={16} />
-            <input
-              value={props.search}
-              onChange={(event) => props.setSearch(event.target.value)}
-              placeholder="ابحث بالاسم، التخصص، أو المهارة"
-            />
-          </label>
-          {DIRECTORY_CATEGORIES.map((category) => (
-            <button
-              key={category.id}
-              className={`filter-chip ${props.activeFilter === category.id ? "selected" : ""}`}
-              onClick={() => props.setActiveFilter(category.id)}
-            >
-              {category.id}
-            </button>
-          ))}
-        </div>
+    <section className="dd-page">
+      <div className="dd-header">
+        <h1>اكتشف أشخاصًا</h1>
+        <button type="button" className="dd-add-btn" onClick={props.onPublish}>
+          + أضف فرصة
+        </button>
       </div>
-      <div className="people-grid">
-        {props.members.map((member) => (
-          <MemberDirectoryCard
-            key={member.id}
-            member={member}
-            currentUserId={props.currentUserId}
-            outgoingStatus={props.outgoingStatusByTarget[member.id]}
-            saved={props.saved.includes(member.id)}
-            onToggleSave={() =>
-              props.setSaved((current) =>
-                current.includes(member.id)
-                  ? current.filter((id) => id !== member.id)
-                  : [...current, member.id],
-              )
-            }
-            onConnect={props.onConnect}
-            onOpenMessages={props.onOpenMessages}
-            onPreviewProfile={props.onPreviewProfile}
-          />
+
+      <div className="dd-search-row">
+        <input
+          className="dd-search-input"
+          aria-label="بحث"
+          value={props.search}
+          onChange={(event) => props.setSearch(event.target.value)}
+          placeholder="ابحث بالاسم أو المهارة أو المدينة"
+        />
+        <button
+          type="button"
+          className="dd-mobile-filter-btn"
+          aria-expanded={mobileFiltersOpen}
+          onClick={() => setMobileFiltersOpen((open) => !open)}
+        >
+          فلترة
+        </button>
+      </div>
+
+      <div className="dd-cats">
+        {DIRECTORY_CATEGORIES.map((category) => (
+          <button
+            key={category.id}
+            type="button"
+            className={`dd-cat-btn ${props.activeFilter === category.id ? "selected" : ""}`}
+            onClick={() => props.setActiveFilter(category.id)}
+          >
+            {category.id}
+          </button>
         ))}
-        {props.members.length === 0 && (
-          <div className="empty-state">
+      </div>
+
+      <div className={`dd-toolbar ${mobileFiltersOpen ? "" : "mobile-collapsed"}`}>
+        <span className="dd-suggested">أشخاص مقترحين ليك</span>
+        <label className="dd-avail-label">
+          <input
+            type="checkbox"
+            checked={onlyAvailable}
+            onChange={(event) => setOnlyAvailable(event.target.checked)}
+          />
+          متاح للعمل بس
+        </label>
+        <select
+          className="dd-select"
+          aria-label="المدينة"
+          value={cityFilter}
+          onChange={(event) => setCityFilter(event.target.value)}
+        >
+          <option value="all">كل المدن</option>
+          {cityOptions.map((city) => (
+            <option key={city} value={city}>
+              {city}
+            </option>
+          ))}
+        </select>
+        <select
+          className="dd-select"
+          aria-label="الترتيب"
+          value={sortBy}
+          onChange={(event) => setSortBy(event.target.value as "best" | "projects" | "newest")}
+        >
+          <option value="best">الأنسب</option>
+          <option value="projects">الأكثر مشاريع</option>
+          <option value="newest">الأحدث</option>
+        </select>
+      </div>
+
+      <div className="dd-grid">
+        {displayedMembers.map((member) => {
+          const isSelf = member.id === props.currentUserId;
+          const isSaved = props.saved.includes(member.id);
+          const outgoingStatus = props.outgoingStatusByTarget[member.id];
+          const locationText =
+            [member.city, member.governorate].filter(Boolean).join("، ") || "غير محدد";
+          const rolePrefix = isSelf ? "ملفك" : experienceLabel(member.experience_level);
+          const projectCount = member.projects?.length ?? 0;
+          const workLabel =
+            projectCount === 1
+              ? "مشروع واحد"
+              : projectCount > 1
+                ? `${formatArabicNumber(projectCount)} مشاريع`
+                : "جديد على دخل";
+          const isAvailable = member.available_for_work !== false;
+          const statusLabel = isAvailable ? "● متاح للعمل" : "○ مشغول حاليًا";
+          const tags = Array.from(new Set([...member.skills, ...member.interests]));
+          const shownTags = tags.slice(0, 2);
+          const extraCount = Math.max(0, tags.length - 2);
+          const desktopSkillPills =
+            extraCount > 0 ? [...shownTags, `+${extraCount}`] : shownTags;
+          const mobileSkillsText =
+            desktopSkillPills.length > 0 ? desktopSkillPills.join(" · ") : member.job_title || "";
+
+          const primaryCtaLabel = isSelf
+            ? "تعديل ملفي"
+            : outgoingStatus === "accepted"
+              ? "فتح المحادثة"
+              : outgoingStatus === "pending"
+                ? "تم إرسال الطلب"
+                : "تواصل";
+
+          const handlePrimaryCta = () => {
+            if (isSelf) {
+              props.onPreviewProfile(member);
+            } else if (outgoingStatus === "accepted") {
+              props.onOpenMessages(member.id);
+            } else if (outgoingStatus !== "pending") {
+              props.onConnect(member);
+            }
+          };
+
+          return (
+            <article className="dd-card" key={member.id}>
+              <div className="dd-card-top">
+                <button
+                  type="button"
+                  className="dd-card-identity"
+                  onClick={() => props.onPreviewProfile(member)}
+                >
+                  <div className="dd-avatar">
+                    {member.avatar_url ? (
+                      <img src={member.avatar_url} alt={member.display_name} />
+                    ) : (
+                      getInitials(member.display_name).charAt(0)
+                    )}
+                  </div>
+                  <div className="dd-person-info">
+                    <div className="dd-person-name">{member.display_name}</div>
+                    <div className="dd-person-meta">
+                      {rolePrefix} · {locationText}
+                      {projectCount > 0 ? ` · ${workLabel}` : ""}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className={`dd-heart-btn ${isSaved ? "saved" : ""}`}
+                  aria-label={isSaved ? "إزالة من المحفوظات" : "حفظ"}
+                  onClick={() =>
+                    props.setSaved((current) =>
+                      current.includes(member.id)
+                        ? current.filter((id) => id !== member.id)
+                        : [...current, member.id],
+                    )
+                  }
+                >
+                  <Heart size={20} fill={isSaved ? "currentColor" : "none"} />
+                </button>
+              </div>
+
+              <div className="dd-status-row">
+                <span className="dd-status-badge">{statusLabel}</span>
+                <span className="dd-work-count">{workLabel}</span>
+              </div>
+
+              {desktopSkillPills.length > 0 && (
+                <div className="dd-skills-desktop">
+                  {desktopSkillPills.map((tag) => (
+                    <span key={tag}>{tag}</span>
+                  ))}
+                </div>
+              )}
+
+              {mobileSkillsText && <div className="dd-skills-mobile">{mobileSkillsText}</div>}
+
+              <div className="dd-card-actions">
+                <span className="dd-mobile-status">{statusLabel}</span>
+                <button
+                  type="button"
+                  className={`dd-cta-primary ${outgoingStatus === "pending" && !isSelf ? "pending" : ""}`}
+                  disabled={outgoingStatus === "pending" && !isSelf}
+                  onClick={handlePrimaryCta}
+                >
+                  {primaryCtaLabel}
+                </button>
+                <button
+                  type="button"
+                  className="dd-cta-secondary"
+                  onClick={() => props.onPreviewProfile(member)}
+                >
+                  عرض الأعمال
+                </button>
+              </div>
+            </article>
+          );
+        })}
+        {displayedMembers.length === 0 && (
+          <div className="empty-state" style={{ background: "#FFFFFF", borderRadius: 16 }}>
             {props.loadingMore
               ? "جارٍ تحميل المستقلين..."
-              : props.search.trim() || props.activeFilter !== "الكل"
-              ? "لا توجد نتائج مطابقة لهذا التصنيف."
-              : "لا يوجد أعضاء متاحون للاكتشاف حاليًا."}
+              : props.search.trim() ||
+                  props.activeFilter !== "الكل" ||
+                  onlyAvailable ||
+                  cityFilter !== "all"
+                ? "لا توجد نتائج مطابقة لهذا البحث أو التصنيف."
+                : "لا يوجد أعضاء متاحون للاكتشاف حاليًا."}
           </div>
         )}
       </div>
+
       {props.hasMore && (
-        <div style={{ display: "flex", justifyContent: "center", marginTop: 20 }}>
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 8 }}>
           <button
             type="button"
-            className="primary-button"
+            className="dd-add-btn"
             disabled={props.loadingMore}
             onClick={props.onLoadMore}
           >
@@ -2305,78 +2627,96 @@ function MemberDirectoryCard({
 }) {
   const locationText = [member.city, member.governorate].filter(Boolean).join("، ") || "غير محدد";
   const tags = Array.from(new Set([...member.skills, ...member.interests]));
+  const roleLabel = member.job_title || experienceLabel(member.experience_level);
+  const projectCount = member.projects?.length ?? 0;
+  const isAvailable = member.available_for_work !== false;
 
   return (
-    <article className="person-card">
-      <div className="person-card-top">
-        <div className="person-avatar blue" style={{ overflow: "hidden" }}>
-          {member.avatar_url ? (
-            <img
-              src={member.avatar_url}
-              alt={member.display_name}
-              style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }}
-            />
-          ) : (
-            getInitials(member.display_name)
-          )}
-        </div>
+    <article className="dd-card">
+      <div className="dd-card-top">
         <button
-          className={`save-button ${saved ? "saved" : ""}`}
+          type="button"
+          className="dd-card-identity"
+          onClick={() => onPreviewProfile(member)}
+        >
+          <span className="dd-avatar" aria-hidden="true">
+            {member.avatar_url ? (
+              <img src={member.avatar_url} alt={member.display_name} />
+            ) : (
+              getInitials(member.display_name)
+            )}
+          </span>
+          <div className="dd-person-info">
+            <div className="dd-person-name">{member.display_name}</div>
+            <div className="dd-person-meta">
+              {roleLabel} · {locationText}
+            </div>
+          </div>
+        </button>
+        <button
+          type="button"
+          className={`dd-heart-btn ${saved ? "saved" : ""}`}
           aria-label={saved ? "إزالة من المحفوظات" : "حفظ الملف"}
           onClick={onToggleSave}
         >
-          <Heart size={17} fill={saved ? "currentColor" : "none"} />
+          <Heart size={20} fill={saved ? "currentColor" : "none"} />
         </button>
       </div>
-      <div className="person-name-row">
-        <h3>{member.display_name}</h3>
-      </div>
-      <p className="person-role">
-        @{member.username} · {member.job_title || experienceLabel(member.experience_level)}
-      </p>
-      <div className="person-location">
-        <MapPin size={14} />
-        {locationText}
-        {(member.projects?.length ?? 0) > 0 && (
-          <span style={{ marginRight: "auto", color: "#24543c", fontWeight: 600 }}>
-            {formatArabicNumber(member.projects?.length ?? 0)} مشاريع
-          </span>
+
+      <div className="dd-status-row">
+        <span className={`dd-status-text ${isAvailable ? "" : "busy"}`}>
+          {isAvailable ? "متاح الآن" : "مشغول حاليًا"}
+        </span>
+        {projectCount > 0 && (
+          <span className="dd-projects-count">· {formatArabicNumber(projectCount)} مشاريع</span>
         )}
       </div>
-      <div className="skill-list">
-        {tags.slice(0, 4).map((skill) => (
-          <span key={skill}>{skill}</span>
-        ))}
-      </div>
-      <div className="person-card-footer">
-        <button
-          type="button"
-          className="connect-button"
-          onClick={() => onPreviewProfile(member)}
-        >
-          <Eye size={14} /> عرض الأعمال
-        </button>
+
+      {tags.length > 0 && (
+        <>
+          <div className="dd-skills-desktop">
+            {tags.slice(0, 3).map((skill) => (
+              <span key={skill}>{skill}</span>
+            ))}
+          </div>
+          <div className="dd-skills-mobile">{tags.slice(0, 3).join(" · ")}</div>
+        </>
+      )}
+
+      <div className="dd-card-actions">
         {member.id === currentUserId ? (
-          <span style={{ fontSize: 10, color: "var(--muted)", fontWeight: 600 }}>
-            ملفك الشخصي
-          </span>
+          <span className="dd-card-state">ملفك الشخصي</span>
         ) : outgoingStatus === "accepted" ? (
           <button
             type="button"
-            className="connect-button"
+            className="dd-cta-primary"
             onClick={() => onOpenMessages(member.id)}
           >
-            تم القبول · المحادثات <ArrowLeft size={14} />
+            المحادثة
           </button>
         ) : outgoingStatus === "pending" ? (
-          <span style={{ fontSize: 10, color: "#67766c", fontWeight: 600 }}>
-            تم إرسال الطلب
-          </span>
+          <span className="dd-card-state">تم إرسال الطلب</span>
         ) : (
-          <button className="connect-button" onClick={() => onConnect(member)}>
-            تواصل <ArrowLeft size={14} />
+          <button
+            type="button"
+            className="dd-cta-primary"
+            onClick={() => onConnect(member)}
+          >
+            تواصل
           </button>
         )}
+
+        <button
+          type="button"
+          className="dd-cta-secondary"
+          onClick={() => onPreviewProfile(member)}
+        >
+          عرض الأعمال
+        </button>
+
+        <span className={`dd-mobile-status ${isAvailable ? "" : "busy"}`}>
+          {isAvailable ? "متاح الآن" : "مشغول حاليًا"}
+        </span>
       </div>
     </article>
   );
@@ -2395,6 +2735,7 @@ function AssignContent({
   onConnect,
   onOpenMessages,
   onPreviewProfile,
+  onPublish,
   onOpenManualCredit,
   hasMore,
   loadingMore,
@@ -2412,14 +2753,19 @@ function AssignContent({
   onConnect: (member: DakhlProfile) => void;
   onOpenMessages: (partnerId?: string) => void;
   onPreviewProfile: (member: DakhlProfile) => void;
+  onPublish: () => void;
   onOpenManualCredit: (target: DakhlProfile) => void;
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
 }) {
   const [skillFilter, setSkillFilter] = useState("الكل");
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [cityFilter, setCityFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<"best" | "projects" | "newest">("best");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  const visibleMembers = useMemo(() => {
+  const eligibleMembers = useMemo(() => {
     const queryText = search.trim().toLowerCase();
     return profiles.filter((member) => {
       if (member.account_type === "client") return false;
@@ -2440,58 +2786,188 @@ function AssignContent({
     });
   }, [profiles, wallets, isSuperUser, skillFilter, search]);
 
+  const cityOptions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const member of eligibleMembers) {
+      const city = [member.city, member.governorate].filter(Boolean).join("، ").trim();
+      if (city) unique.add(city);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, "ar"));
+  }, [eligibleMembers]);
+
+  const visibleMembers = useMemo(() => {
+    let list = eligibleMembers.filter((member) => {
+      if (onlyAvailable && member.available_for_work === false) return false;
+      if (cityFilter !== "all") {
+        const city = [member.city, member.governorate].filter(Boolean).join("، ").trim();
+        if (city !== cityFilter) return false;
+      }
+      return true;
+    });
+    if (sortBy === "projects") {
+      list = [...list].sort((a, b) => (b.projects?.length ?? 0) - (a.projects?.length ?? 0));
+    } else if (sortBy === "newest") {
+      list = [...list].sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+    }
+    return list;
+  }, [eligibleMembers, onlyAvailable, cityFilter, sortBy]);
+
   return (
-    <section className="section-block discover-page" style={{ marginTop: 0 }}>
-      <div className="discover-toolbar">
-        <div className="filter-row" style={{ flexWrap: "wrap", width: "100%" }}>
-          <label className="inline-search">
-            <Search size={16} />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="ابحث بالاسم، اسم المستخدم، أو المهارة"
-            />
-          </label>
-          {DIRECTORY_CATEGORIES.map((category) => (
-            <button
-              key={category.id}
-              className={`filter-chip ${skillFilter === category.id ? "selected" : ""}`}
-              onClick={() => setSkillFilter(category.id)}
-            >
-              {category.id}
-            </button>
-          ))}
-        </div>
+    <section className="dd-page">
+      <div className="dd-header">
+        <h1>تعيين</h1>
+        <button type="button" className="dd-add-btn" onClick={onPublish}>
+          + أضف فرصة
+        </button>
       </div>
 
-      <div className="people-grid">
+      <div className="dd-search-row">
+        <input
+          className="dd-search-input"
+          aria-label="بحث في صفحة التعيين"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="ابحث بالاسم، اسم المستخدم، أو المهارة"
+        />
+        <button
+          type="button"
+          className="dd-mobile-filter-btn"
+          aria-expanded={mobileFiltersOpen}
+          onClick={() => setMobileFiltersOpen((open) => !open)}
+        >
+          فلترة
+        </button>
+      </div>
+
+      <div className="dd-cats">
+        {DIRECTORY_CATEGORIES.map((category) => (
+          <button
+            key={category.id}
+            type="button"
+            className={`dd-cat-btn ${skillFilter === category.id ? "selected" : ""}`}
+            onClick={() => setSkillFilter(category.id)}
+          >
+            {category.id}
+          </button>
+        ))}
+      </div>
+
+      <div className={`dd-toolbar ${mobileFiltersOpen ? "" : "mobile-collapsed"}`}>
+        <span className="dd-suggested">أشخاص جاهزين للتعيين</span>
+        <label className="dd-avail-label">
+          <input
+            type="checkbox"
+            checked={onlyAvailable}
+            onChange={(event) => setOnlyAvailable(event.target.checked)}
+          />
+          متاح للعمل بس
+        </label>
+        <select
+          className="dd-select"
+          aria-label="المدينة"
+          value={cityFilter}
+          onChange={(event) => setCityFilter(event.target.value)}
+        >
+          <option value="all">كل المدن</option>
+          {cityOptions.map((city) => (
+            <option key={city} value={city}>
+              {city}
+            </option>
+          ))}
+        </select>
+        <select
+          className="dd-select"
+          aria-label="الترتيب"
+          value={sortBy}
+          onChange={(event) => setSortBy(event.target.value as "best" | "projects" | "newest")}
+        >
+          <option value="best">الأنسب</option>
+          <option value="projects">الأكثر مشاريع</option>
+          <option value="newest">الأحدث</option>
+        </select>
+      </div>
+
+      <div className="dd-grid">
         {visibleMembers.map((member) => {
+          const isSelf = member.id === currentUserId;
+          const isSaved = saved.includes(member.id);
+          const outgoingStatus = outgoingStatusByTarget[member.id];
           const userWallet = wallets[member.id];
           const balanceEgp = userWallet?.balance_egp ?? 0;
-          const remainingTx = userWallet?.remaining_transactions ?? 0;
-          const hasBalance = isSuperUser
-            ? balanceEgp > 0 || remainingTx > 0
-            : Boolean(member.has_balance);
-          const locationText = [member.city, member.governorate].filter(Boolean).join("، ") || "غير محدد";
-          const tags = member.skills.length > 0 ? member.skills : member.interests;
-          const isSaved = saved.includes(member.id);
+          const locationText =
+            [member.city, member.governorate].filter(Boolean).join("، ") || "غير محدد";
+          const rolePrefix = isSelf
+            ? "ملفك"
+            : member.job_title || experienceLabel(member.experience_level);
+          const projectCount = member.projects?.length ?? 0;
+          const workLabel =
+            projectCount === 1
+              ? "مشروع واحد"
+              : projectCount > 1
+                ? `${formatArabicNumber(projectCount)} مشاريع`
+                : "جديد على دخل";
+          const isAvailable = member.available_for_work !== false;
+          const statusLabel = isSuperUser
+            ? `الرصيد: ${formatArabicNumber(balanceEgp)} ج.م`
+            : isAvailable
+              ? "● متاح للعمل"
+              : "○ مشغول حاليًا";
+          const tags = Array.from(new Set([...member.skills, ...member.interests]));
+          const shownTags = tags.slice(0, 2);
+          const extraCount = Math.max(0, tags.length - 2);
+          const desktopSkillPills =
+            extraCount > 0 ? [...shownTags, `+${extraCount}`] : shownTags;
+          const mobileSkillsText =
+            desktopSkillPills.length > 0 ? desktopSkillPills.join(" · ") : member.job_title || "";
+
+          const primaryCtaLabel = isSuperUser
+            ? "+ إضافة رصيد"
+            : isSelf
+              ? "تعديل ملفي"
+              : outgoingStatus === "accepted"
+                ? "فتح المحادثة"
+                : outgoingStatus === "pending"
+                  ? "تم إرسال الطلب"
+                  : "تواصل";
+
+          const handlePrimaryCta = () => {
+            if (isSuperUser) {
+              onOpenManualCredit(member);
+            } else if (isSelf) {
+              onPreviewProfile(member);
+            } else if (outgoingStatus === "accepted") {
+              onOpenMessages(member.id);
+            } else if (outgoingStatus !== "pending") {
+              onConnect(member);
+            }
+          };
 
           return (
-            <article className="person-card" key={member.id}>
-              <div className="person-card-top">
-                <div className="person-avatar blue" style={{ overflow: "hidden" }}>
-                  {member.avatar_url ? (
-                    <img
-                      src={member.avatar_url}
-                      alt={member.display_name}
-                      style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }}
-                    />
-                  ) : (
-                    getInitials(member.display_name)
-                  )}
-                </div>
+            <article className="dd-card" key={member.id}>
+              <div className="dd-card-top">
                 <button
-                  className={`save-button ${isSaved ? "saved" : ""}`}
+                  type="button"
+                  className="dd-card-identity"
+                  onClick={() => onPreviewProfile(member)}
+                >
+                  <div className="dd-avatar">
+                    {member.avatar_url ? (
+                      <img src={member.avatar_url} alt={member.display_name} />
+                    ) : (
+                      getInitials(member.display_name).charAt(0)
+                    )}
+                  </div>
+                  <div className="dd-person-info">
+                    <div className="dd-person-name">{member.display_name}</div>
+                    <div className="dd-person-meta">
+                      {rolePrefix} · {locationText}
+                      {projectCount > 0 ? ` · ${workLabel}` : ""}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className={`dd-heart-btn ${isSaved ? "saved" : ""}`}
                   aria-label={isSaved ? "إزالة من المحفوظات" : "حفظ الملف"}
                   onClick={() =>
                     setSaved((current) =>
@@ -2501,116 +2977,66 @@ function AssignContent({
                     )
                   }
                 >
-                  <Heart size={17} fill={isSaved ? "currentColor" : "none"} />
+                  <Heart size={20} fill={isSaved ? "currentColor" : "none"} />
                 </button>
               </div>
-              <div className="person-name-row">
-                <h3>{member.display_name}</h3>
+
+              <div className="dd-status-row">
+                <span className="dd-status-badge">{statusLabel}</span>
+                <span className="dd-work-count">{workLabel}</span>
               </div>
-              <p className="person-role">
-                @{member.username} · {member.job_title || experienceLabel(member.experience_level)}
-              </p>
-              <div className="person-location">
-                <MapPin size={14} />
-                {locationText}
-                {(member.projects?.length ?? 0) > 0 && (
-                  <span style={{ marginRight: "auto", color: "#24543c", fontWeight: 600 }}>
-                    {formatArabicNumber(member.projects?.length ?? 0)} مشاريع
-                  </span>
-                )}
-              </div>
-              <div className="skill-list">
-                {tags.slice(0, 4).map((skill) => (
-                  <span key={skill}>{skill}</span>
-                ))}
-              </div>
-              <div className="person-card-footer">
-                {isSuperUser ? (
-                  <>
-                    <span
-                      style={{
-                        fontSize: 9,
-                        fontWeight: 600,
-                        color: hasBalance ? "#24543c" : "#997467",
-                      }}
-                    >
-                      {hasBalance
-                        ? `الرصيد: ${formatArabicNumber(balanceEgp)} ج.م`
-                        : "رصيد ٠ · للإدارة"}
-                    </span>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <button
-                        type="button"
-                        className="connect-button"
-                        onClick={() => onPreviewProfile(member)}
-                      >
-                        <Eye size={13} /> الملف
-                      </button>
-                      <button
-                        type="button"
-                        className="connect-button"
-                        onClick={() => onOpenManualCredit(member)}
-                      >
-                        <Plus size={13} /> إضافة رصيد
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="connect-button"
-                      onClick={() => onPreviewProfile(member)}
-                    >
-                      <Eye size={14} /> عرض الأعمال
-                    </button>
-                    {member.id === currentUserId ? (
-                      <span style={{ fontSize: 10, color: "var(--muted)", fontWeight: 600 }}>
-                        ملفك الشخصي
-                      </span>
-                    ) : outgoingStatusByTarget[member.id] === "accepted" ? (
-                      <button
-                        type="button"
-                        className="connect-button"
-                        onClick={() => onOpenMessages(member.id)}
-                      >
-                        تم القبول · المحادثات <ArrowLeft size={14} />
-                      </button>
-                    ) : outgoingStatusByTarget[member.id] === "pending" ? (
-                      <span style={{ fontSize: 10, color: "#67766c", fontWeight: 600 }}>
-                        تم إرسال الطلب
-                      </span>
-                    ) : (
-                      <button className="connect-button" onClick={() => onConnect(member)}>
-                        تواصل <ArrowLeft size={14} />
-                      </button>
-                    )}
-                  </>
-                )}
+
+              {desktopSkillPills.length > 0 && (
+                <div className="dd-skills-desktop">
+                  {desktopSkillPills.map((tag) => (
+                    <span key={tag}>{tag}</span>
+                  ))}
+                </div>
+              )}
+
+              {mobileSkillsText && <div className="dd-skills-mobile">{mobileSkillsText}</div>}
+
+              <div className="dd-card-actions">
+                <span className="dd-mobile-status">{statusLabel}</span>
+                <button
+                  type="button"
+                  className={`dd-cta-primary ${!isSuperUser && outgoingStatus === "pending" && !isSelf ? "pending" : ""}`}
+                  disabled={!isSuperUser && outgoingStatus === "pending" && !isSelf}
+                  onClick={handlePrimaryCta}
+                >
+                  {primaryCtaLabel}
+                </button>
+                <button
+                  type="button"
+                  className="dd-cta-secondary"
+                  onClick={() => onPreviewProfile(member)}
+                >
+                  {isSuperUser ? "الملف" : "عرض الأعمال"}
+                </button>
               </div>
             </article>
           );
         })}
         {visibleMembers.length === 0 && (
-          <div className="empty-state">
+          <div className="empty-state" style={{ background: "#FFFFFF", borderRadius: 16 }}>
             {loadingMore
               ? "جارٍ تحميل المستقلين..."
-              : search.trim() || skillFilter !== "الكل"
-              ? "لا توجد نتائج مطابقة للبحث الحالي."
-              : "لا يوجد مستقلون لديهم رصيد متاح للعرض حاليًا."}
+              : search.trim() || skillFilter !== "الكل" || onlyAvailable || cityFilter !== "all"
+                ? "لا توجد نتائج مطابقة للبحث الحالي."
+                : "لا يوجد مستقلون لديهم رصيد متاح للعرض حاليًا."}
           </div>
         )}
       </div>
+
       {hasMore && (
-        <div style={{ display: "flex", justifyContent: "center", marginTop: 20 }}>
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 8 }}>
           <button
             type="button"
-            className="primary-button"
+            className="dd-add-btn"
             disabled={loadingMore}
             onClick={onLoadMore}
           >
-            {loadingMore ? <LoaderCircle size={16} className="spin" /> : <Plus size={16} />}
-            {loadingMore ? "جارٍ التحميل..." : "عرض المزيد من المستقلين"}
+            {loadingMore ? "جارٍ التحميل..." : "+ عرض المزيد من المستقلين"}
           </button>
         </div>
       )}
@@ -2618,26 +3044,40 @@ function AssignContent({
   );
 }
 
-function OpportunitiesContent({ onSave }: { onSave: (title: string) => void }) {
+function OpportunitiesContent({
+  onSave,
+  onPublish,
+}: {
+  onSave: (title: string) => void;
+  onPublish: () => void;
+}) {
   return (
-    <section className="section-block opportunity-list-page">
-      <div className="opportunity-page-intro">
-        <div>
-          <strong>فرص المجتمع</strong>
-          <span>التصفح والنشر مجانيان.</span>
-        </div>
+    <section className="dd-page">
+      <div className="dd-header">
+        <h1>فرص مناسبة لك</h1>
+        <button type="button" className="dw-cta-btn" onClick={onPublish}>
+          + أضف فرصة
+        </button>
       </div>
+      <div className="dn-browser-status">فرص المجتمع · التصفح والنشر مجانيان.</div>
       {opportunities.length > 0 ? (
-        opportunities.map((opportunity) => (
-          <OpportunityRow
-            key={opportunity.id}
-            opportunity={opportunity}
-            onSave={() => onSave(opportunity.title)}
-            expanded
-          />
-        ))
+        <div className="do-list">
+          {opportunities.map((opportunity) => (
+            <OpportunityRow
+              key={opportunity.id}
+              opportunity={opportunity}
+              onSave={() => onSave(opportunity.title)}
+              expanded
+            />
+          ))}
+        </div>
       ) : (
-        <div className="empty-state">لا توجد فرص منشورة حاليًا.</div>
+        <div className="dn-empty">
+          <span>لا توجد فرص منشورة حاليًا.</span>
+          <button type="button" className="dn-btn-outline" onClick={onPublish}>
+            أضف فرصة جديدة
+          </button>
+        </div>
       )}
     </section>
   );
@@ -2655,26 +3095,29 @@ function OpportunityRow({
   expanded?: boolean;
 }) {
   return (
-    <article className={`opportunity-row ${expanded ? "expanded" : ""}`}>
-      <div className={`company-avatar ${opportunity.tone}`}>{opportunity.avatar}</div>
-      <div className="opportunity-main">
-        <div className="opportunity-meta">
+    <article className="do-card">
+      <div className="do-avatar" aria-hidden="true">
+        {opportunity.avatar}
+      </div>
+      <div className="do-body">
+        <div className="do-meta">
           <span>{opportunity.company}</span>
+          <span aria-hidden="true">·</span>
           <time>{opportunity.time}</time>
         </div>
         <h3>{opportunity.title}</h3>
-        <div className="opportunity-tags">
+        <div className="do-tags">
           <span>
-            <MapPin size={13} />
+            <MapPin size={14} />
             {opportunity.location}
           </span>
           <span>
-            <BriefcaseBusiness size={13} />
+            <BriefcaseBusiness size={14} />
             {opportunity.type}
           </span>
         </div>
-        {expanded && (
-          <div className="skill-list opportunity-skills">
+        {expanded && opportunity.skills.length > 0 && (
+          <div className="dd-skills-desktop" style={{ marginTop: 6 }}>
             {opportunity.skills.map((skill) => (
               <span key={skill}>{skill}</span>
             ))}
@@ -2682,11 +3125,12 @@ function OpportunityRow({
         )}
       </div>
       <button
-        className="row-action"
+        type="button"
+        className="dn-btn-outline"
         aria-label={expanded ? "احفظ الفرصة" : "عرض كل الفرص"}
         onClick={expanded ? onSave : onOpen}
       >
-        {expanded ? "احفظها" : <ArrowLeft size={17} />}
+        {expanded ? "احفظها" : "التفاصيل"}
       </button>
     </article>
   );
@@ -2719,8 +3163,11 @@ function formatElapsedQuietArabic(ms: number) {
 function MessagesContent(props: {
   currentUserId: string;
   chats: ChatThread[];
+  partnerProfilesById: Record<string, DakhlProfile>;
   activeChat: string | null;
   setActiveChat: (id: string) => void;
+  mobileView: "list" | "chat";
+  setMobileView: (view: "list" | "chat") => void;
   messages: ChatMessageRecord[];
   loadingMessages: boolean;
   messageText: string;
@@ -2728,33 +3175,60 @@ function MessagesContent(props: {
   sendingMessage: boolean;
   dealActionBusyId: string | null;
   onSend: () => void;
+  onOpenPartnerProfile: (partnerId: string) => void;
+  onReconnectPartner: (thread: ChatThread) => void;
   onMarkNotDelivered: (req: ConnectionRequestRecord) => void;
   onConfirmDelivery: (req: ConnectionRequestRecord) => void;
   onCancelDeal: (req: ConnectionRequestRecord) => void;
 }) {
-  const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [threadSearch, setThreadSearch] = useState("");
+  const [threadFilter, setThreadFilter] = useState<"all" | "active" | "ended">("all");
   const [confirmAction, setConfirmAction] = useState<"deliver" | "cancel" | null>(null);
   const [dealMenuOpen, setDealMenuOpen] = useState(false);
+  const [composeMenuOpen, setComposeMenuOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const dealMenuRef = useRef<HTMLDivElement | null>(null);
+  const composeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const filteredChats = useMemo(() => {
+    const q = threadSearch.trim().toLowerCase();
+    return props.chats.filter((chat) => {
+      if (threadFilter === "active" && chat.dealStatus !== "active") return false;
+      if (threadFilter === "ended" && chat.dealStatus === "active") return false;
+      if (!q) return true;
+      const haystack = `${chat.name} ${chat.partnerUsername} ${chat.last}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [props.chats, threadFilter, threadSearch]);
+
   const currentThread =
-    props.chats.find((chat) => chat.id === props.activeChat) ?? props.chats[0] ?? null;
+    props.chats.find((chat) => chat.id === props.activeChat) ??
+    filteredChats[0] ??
+    props.chats[0] ??
+    null;
 
   useEffect(() => {
     setConfirmAction(null);
     setDealMenuOpen(false);
+    setComposeMenuOpen(false);
   }, [currentThread?.id, currentThread?.dealStatus]);
 
   useEffect(() => {
-    if (!dealMenuOpen) return;
+    if (!dealMenuOpen && !composeMenuOpen) return;
 
     const handlePointerDown = (event: MouseEvent) => {
-      if (!dealMenuRef.current?.contains(event.target as Node)) {
+      if (dealMenuOpen && !dealMenuRef.current?.contains(event.target as Node)) {
         setDealMenuOpen(false);
+      }
+      if (composeMenuOpen && !composeMenuRef.current?.contains(event.target as Node)) {
+        setComposeMenuOpen(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDealMenuOpen(false);
+      if (event.key === "Escape") {
+        setDealMenuOpen(false);
+        setComposeMenuOpen(false);
+      }
     };
 
     document.addEventListener("mousedown", handlePointerDown);
@@ -2763,7 +3237,7 @@ function MessagesContent(props: {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [dealMenuOpen]);
+  }, [dealMenuOpen, composeMenuOpen]);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -2780,73 +3254,142 @@ function MessagesContent(props: {
   const isDelivered = currentThread?.dealStatus === "delivered";
   const isCancelled = currentThread?.dealStatus === "cancelled";
   const isActiveDeal = currentThread?.dealStatus === "active";
+  const mobileListOpen = props.mobileView === "list" || !currentThread;
+
+  const renderThreadAvatar = (partnerId: string, name: string) => {
+    const partner = props.partnerProfilesById[partnerId];
+    if (partner?.avatar_url) {
+      return <img src={partner.avatar_url} alt={name} />;
+    }
+    return getInitials(name).charAt(0);
+  };
 
   return (
-    <section className={`messages-panel ${mobileListOpen ? "mobile-list-open" : ""}`}>
-      <div className="chat-list">
-        <div className="chat-list-title">
-          <h3>المحادثات ({formatArabicNumber(props.chats.length)})</h3>
-        </div>
-        {props.chats.length > 0 ? (
-          props.chats.map((chat) => (
+    <section className={`dm-shell ${mobileListOpen ? "mobile-list-open" : ""}`}>
+      <div className="dm-list-col">
+        <h1>رسائلك</h1>
+        <input
+          className="dm-search"
+          aria-label="بحث في المحادثات"
+          placeholder="ابحث في المحادثات"
+          value={threadSearch}
+          onChange={(event) => setThreadSearch(event.target.value)}
+        />
+        <div className="dm-filters">
+          {(
+            [
+              { id: "all", label: "الكل" },
+              { id: "active", label: "نشطة" },
+              { id: "ended", label: "منتهية" },
+            ] as const
+          ).map((tab) => (
             <button
-              key={chat.id}
+              key={tab.id}
               type="button"
-              onClick={() => {
-                props.setActiveChat(chat.id);
-                setMobileListOpen(false);
-              }}
-              className={`chat-preview ${currentThread?.id === chat.id ? "current" : ""}`}
+              className={`dm-filter-btn ${threadFilter === tab.id ? "selected" : ""}`}
+              onClick={() => setThreadFilter(tab.id)}
             >
-              <div className={`person-avatar small ${chat.tone}`}>{chat.avatar}</div>
-              <div className="chat-preview-copy">
-                <div>
-                  <strong>{chat.name}</strong>
-                  {chat.needsDeliveryCheckIn ? (
-                    <span className="deal-list-pill checkin">سلمت؟</span>
-                  ) : chat.dealStatus === "delivered" ? (
-                    <span className="deal-list-pill delivered">سُلّمت</span>
-                  ) : chat.dealStatus === "cancelled" ? (
-                    <span className="deal-list-pill cancelled">ملغاة</span>
-                  ) : (
-                    chat.hasUnread && <span className="chat-unread-dot" aria-label="رسالة جديدة" />
-                  )}
-                  <time>{chat.time}</time>
-                </div>
-                <p>{chat.last}</p>
-              </div>
+              {tab.label}
             </button>
-          ))
-        ) : (
-          <div className="empty-state" style={{ marginTop: 12 }}>
-            لا توجد محادثات بعد.
-          </div>
-        )}
+          ))}
+        </div>
+
+        <div className="dm-threads-scroll">
+          {filteredChats.length > 0 ? (
+            filteredChats.map((chat) => {
+              const subtitle =
+                chat.dealStatus === "cancelled"
+                  ? "معاملة ملغاة"
+                  : chat.needsDeliveryCheckIn
+                    ? "سلمت؟ بانتظار التأكيد"
+                    : chat.last;
+              const statusClass =
+                chat.dealStatus === "cancelled"
+                  ? "cancelled"
+                  : chat.dealStatus === "delivered"
+                    ? "delivered"
+                    : chat.needsDeliveryCheckIn
+                      ? "checkin"
+                      : "";
+              const shortDate = new Intl.DateTimeFormat("ar-EG", {
+                day: "numeric",
+                month: "long",
+              }).format(new Date(chat.lastMs || Date.now()));
+
+              return (
+                <button
+                  key={chat.id}
+                  type="button"
+                  onClick={() => {
+                    props.setActiveChat(chat.id);
+                    props.setMobileView("chat");
+                  }}
+                  className={`dm-thread ${currentThread?.id === chat.id ? "current" : ""}`}
+                >
+                  <div className="dm-avatar">
+                    {renderThreadAvatar(chat.partnerId, chat.name)}
+                  </div>
+                  <div className="dm-thread-body">
+                    <div className="dm-thread-top">
+                      <b>{chat.name}</b>
+                      <span className="dm-thread-date">{shortDate}</span>
+                    </div>
+                    <div className={`dm-thread-last ${statusClass}`}>
+                      {chat.hasUnread && !chat.needsDeliveryCheckIn && (
+                        <span className="chat-unread-dot" aria-label="رسالة جديدة" />
+                      )}
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {subtitle}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          ) : (
+            <div className="empty-state" style={{ marginTop: 8, background: "#F2F3ED" }}>
+              {props.chats.length === 0
+                ? "لا توجد محادثات بعد."
+                : "لا توجد محادثات مطابقة للتصفية الحالية."}
+            </div>
+          )}
+        </div>
       </div>
-      <div className="chat-window">
+
+      <div className="dm-chat-col">
         {currentThread ? (
           <>
-            <div className="chat-header">
+            <header className="dm-chat-header">
               <button
                 type="button"
-                className="chat-back-btn"
-                onClick={() => setMobileListOpen(true)}
-                aria-label="عرض قائمة المحادثات"
+                className="dm-back-btn"
+                onClick={() => props.setMobileView("list")}
+                aria-label="العودة إلى قائمة المحادثات"
               >
-                <ArrowRight size={14} /> المحادثات
+                <ArrowRight size={18} />
               </button>
-              <div className={`person-avatar small ${currentThread.tone}`}>{currentThread.avatar}</div>
-              <div className="chat-header-copy">
-                <strong>{currentThread.name}</strong>
-                <span>
-                  <span dir="ltr">@{currentThread.partnerUsername}</span> ·{" "}
+              <div className="dm-avatar">
+                {renderThreadAvatar(currentThread.partnerId, currentThread.name)}
+              </div>
+              <div className="dm-chat-header-info">
+                <b>{currentThread.name}</b>
+                <div className="dm-chat-sub">
+                  <span dir="ltr">@{currentThread.partnerUsername}</span>
+                  {" · "}
                   {isDelivered
                     ? "تم تأكيد التسليم"
                     : isCancelled
                       ? "معاملة ملغاة"
-                      : `آخر تفاعل ${formatElapsedQuietArabic(currentThread.inactiveDurationMs)}`}
-                </span>
+                      : "معاملة نشطة"}
+                </div>
               </div>
+              <button
+                type="button"
+                className="dm-profile-btn"
+                onClick={() => props.onOpenPartnerProfile(currentThread.partnerId)}
+              >
+                الملف
+              </button>
               {isActiveDeal && !confirmAction && (
                 <div className="deal-menu-wrap" ref={dealMenuRef}>
                   <button
@@ -2892,10 +3435,10 @@ function MessagesContent(props: {
                   )}
                 </div>
               )}
-            </div>
+            </header>
 
             {isActiveDeal && confirmAction && (
-              <div className={`deal-confirm-bar ${confirmAction}`}>
+              <div className={`deal-confirm-bar ${confirmAction}`} style={{ marginInline: 16 }}>
                 <span>
                   {confirmAction === "deliver"
                     ? "تأكيد تسليم العمل؟ بعد التأكيد تُغلق المعاملة كمكتملة ولا تُرد الرسوم."
@@ -2937,7 +3480,7 @@ function MessagesContent(props: {
             )}
 
             {isDelivered && (
-              <div className="deal-terminal-banner delivered">
+              <div className="deal-terminal-banner delivered" style={{ marginInline: 16 }}>
                 <CheckCircle2 size={15} />
                 <span>
                   تم تأكيد التسليم — المعاملة مكتملة، والرسوم المخصومة غير قابلة للاسترداد بعد التسليم.
@@ -2945,53 +3488,39 @@ function MessagesContent(props: {
               </div>
             )}
 
-            {isCancelled && (
-              <div className="deal-terminal-banner cancelled">
-                <RotateCcw size={15} />
-                <span>
-                  تم إلغاء المعاملة قبل التسليم
-                  {typeof currentThread.refundedAmountEgp === "number" &&
-                  currentThread.refundedAmountEgp > 0
-                    ? ` — عادت ${formatArabicNumber(currentThread.refundedAmountEgp)} ج.م ومعاملة واحدة إلى محفظة المستقل.`
-                    : "."}
-                </span>
+            <div className="dm-messages-scroll" ref={scrollContainerRef}>
+              <div className="dm-notice">
+                ✓ تم قبول طلب التواصل · الرسائل محفوظة هنا
               </div>
-            )}
 
-            <div className="chat-messages-scroll" ref={scrollContainerRef}>
-              <div className="chat-notice">
-                <Check size={13} />
-                تم قبول طلب التواصل — كل الرسائل هنا محفوظة وتصل للطرفين مباشرة.
-              </div>
               {currentThread.initialMessage && (
                 <div
-                  className={`chat-bubble ${
+                  className={`dm-bubble ${
                     currentThread.initialMessageSenderId === props.currentUserId
                       ? "sent"
                       : "received"
                   }`}
                 >
                   {currentThread.initialMessage}
-                  <time>
+                  <div className="dm-bubble-meta">
                     {currentThread.initialTime ?? currentThread.time}
-                    {currentThread.initialMessageSenderId === props.currentUserId && (
-                      <Check size={12} />
-                    )}
-                  </time>
+                    {currentThread.initialMessageSenderId === props.currentUserId && " ✓"}
+                  </div>
                 </div>
               )}
+
               {props.loadingMessages && props.messages.length === 0 ? (
-                <div className="chat-date">جارٍ تحميل الرسائل...</div>
+                <div className="dm-notice">جارٍ تحميل الرسائل...</div>
               ) : (
                 props.messages.map((msg) => {
                   const isMine = msg.senderId === props.currentUserId;
                   return (
-                    <div key={msg.id} className={`chat-bubble ${isMine ? "sent" : "received"}`}>
+                    <div key={msg.id} className={`dm-bubble ${isMine ? "sent" : "received"}`}>
                       {msg.text}
-                      <time>
+                      <div className="dm-bubble-meta">
                         {formatChatClock(msg.createdAtMs)}
-                        {isMine && <CheckCheck size={12} />}
-                      </time>
+                        {isMine && " ✓✓"}
+                      </div>
                     </div>
                   );
                 })
@@ -3047,41 +3576,109 @@ function MessagesContent(props: {
             </div>
 
             {isCancelled ? (
-              <div className="deal-closed-composer">
-                تم إغلاق المحادثة وإلغاء المعاملة — أُعيدت الرسوم لمحفظة المستقل.
+              <div className="dm-cancelled-banner">
+                <div className="dm-cancelled-copy">
+                  <b>المعاملة اتلغت قبل التسليم</b>
+                  <div>
+                    المحادثة مقفولة
+                    {typeof currentThread.refundedAmountEgp === "number" &&
+                    currentThread.refundedAmountEgp > 0
+                      ? `، والرسوم (${formatArabicNumber(currentThread.refundedAmountEgp)} ج.م) رجعت لمحفظة المستقل.`
+                      : "، والرسوم رجعت لمحفظة المستقل."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="dm-reconnect-btn"
+                  onClick={() => props.onReconnectPartner(currentThread)}
+                >
+                  طلب تواصل جديد
+                </button>
               </div>
             ) : (
               <form
-                className="chat-compose"
+                className="dm-compose"
                 onSubmit={(event) => {
                   event.preventDefault();
                   props.onSend();
                 }}
               >
+                <div className="dm-plus-wrap" ref={composeMenuRef}>
+                  <button
+                    type="button"
+                    className="dm-plus-btn"
+                    aria-label="خيارات سريعة"
+                    aria-expanded={composeMenuOpen}
+                    onClick={() => setComposeMenuOpen((open) => !open)}
+                  >
+                    +
+                  </button>
+                  {composeMenuOpen && (
+                    <div className="dm-plus-menu">
+                      {isActiveDeal && (
+                        <>
+                          <button
+                            type="button"
+                            className="deal-menu-item deliver"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setComposeMenuOpen(false);
+                              setConfirmAction("deliver");
+                            }}
+                          >
+                            <CheckCircle2 size={16} />
+                            تأكيد التسليم (سلمت)
+                          </button>
+                          <button
+                            type="button"
+                            className="deal-menu-item cancel"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setComposeMenuOpen(false);
+                              setConfirmAction("cancel");
+                            }}
+                          >
+                            <RotateCcw size={16} />
+                            إلغاء المعاملة
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="deal-menu-item"
+                        style={{ color: "#173D31" }}
+                        onClick={() => {
+                          setComposeMenuOpen(false);
+                          props.onOpenPartnerProfile(currentThread.partnerId);
+                        }}
+                      >
+                        <Eye size={16} />
+                        عرض الملف الشخصي
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <input
+                  className="dm-compose-input"
+                  aria-label="رسالة"
                   value={props.messageText}
                   maxLength={1000}
                   disabled={props.sendingMessage}
                   onChange={(event) => props.setMessageText(event.target.value)}
-                  placeholder={`اكتب رسالة إلى ${currentThread.name}...`}
+                  placeholder="اكتب رسالة"
                 />
                 <button
                   type="submit"
-                  className="send-button"
+                  className="dm-send-btn"
                   disabled={props.sendingMessage || !props.messageText.trim()}
-                  aria-label="إرسال"
                 >
-                  {props.sendingMessage ? (
-                    <LoaderCircle className="spin" size={16} />
-                  ) : (
-                    <Send size={17} />
-                  )}
+                  {props.sendingMessage ? "..." : "إرسال"}
                 </button>
               </form>
             )}
           </>
         ) : (
-          <div className="empty-state" style={{ margin: "auto 0" }}>
+          <div className="empty-state" style={{ margin: "auto", background: "#FFFFFF" }}>
             لا توجد رسائل حاليًا. تبدأ المحادثات بعد قبول طلبات التواصل.
           </div>
         )}
@@ -3090,10 +3687,27 @@ function MessagesContent(props: {
   );
 }
 
+function formatNotifGroupDate(ms: number) {
+  const date = new Date(ms);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return new Intl.DateTimeFormat(
+    "ar-EG",
+    sameYear ? { day: "numeric", month: "long" } : { day: "numeric", month: "long", year: "numeric" },
+  ).format(date);
+}
+
+function formatNotifTime(ms: number) {
+  return new Intl.DateTimeFormat("ar-EG", {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(ms));
+}
+
 function NotificationsContent({
   currentUserId,
   notifications,
   requestsById,
+  partnerProfilesById,
   checkInPendingThreads,
   respondingRequestId,
   browserNotifPermission,
@@ -3107,6 +3721,7 @@ function NotificationsContent({
   currentUserId: string;
   notifications: NotificationRecord[];
   requestsById: Record<string, ConnectionRequestRecord>;
+  partnerProfilesById: Record<string, DakhlProfile>;
   checkInPendingThreads: ChatThread[];
   respondingRequestId: string | null;
   browserNotifPermission: NotificationPermission;
@@ -3121,245 +3736,319 @@ function NotificationsContent({
   onOpenAssign: () => void;
   onOpenMessages: (requestId?: string) => void;
 }) {
-  const [filter, setFilter] = useState<"all" | "unread" | "requests">("all");
+  const [filter, setFilter] = useState<"all" | "requests" | "messages" | "deals">("all");
   const unreadCount = notifications.filter((n) => !n.is_read).length;
-  const clientRequestCount = notifications.filter((n) => n.type === "client_request").length;
   const supportsBrowserNotifications =
     typeof window !== "undefined" && "Notification" in window;
 
   const visibleNotifications = useMemo(() => {
-    if (filter === "unread") return notifications.filter((n) => !n.is_read);
-    if (filter === "requests") return notifications.filter((n) => n.type === "client_request");
+    if (filter === "requests") {
+      return notifications.filter(
+        (n) =>
+          n.type === "client_request" ||
+          n.type === "request_accepted" ||
+          n.type === "request_declined",
+      );
+    }
+    if (filter === "messages") {
+      return notifications.filter((n) => n.type === "chat_message");
+    }
+    if (filter === "deals") {
+      return notifications.filter(
+        (n) => n.type === "deal_delivered" || n.type === "deal_cancelled",
+      );
+    }
     return notifications;
   }, [notifications, filter]);
 
+  const { actionNotifs, timelineGroups } = useMemo(() => {
+    const actions: Array<{
+      notif: NotificationRecord;
+      relatedRequest: ConnectionRequestRecord;
+    }> = [];
+    const regular: NotificationRecord[] = [];
+
+    for (const notif of visibleNotifications) {
+      const relatedRequest = notif.requestId ? requestsById[notif.requestId] : undefined;
+      const isIncomingPending =
+        notif.type === "client_request" &&
+        Boolean(relatedRequest) &&
+        relatedRequest!.toUserId === currentUserId &&
+        relatedRequest!.status === "pending";
+
+      if (isIncomingPending && relatedRequest) {
+        actions.push({ notif, relatedRequest });
+      } else {
+        regular.push(notif);
+      }
+    }
+
+    const groups: Array<{ key: string; label: string; items: NotificationRecord[] }> = [];
+    const groupByKey = new Map<string, { key: string; label: string; items: NotificationRecord[] }>();
+
+    for (const notif of regular) {
+      const d = new Date(notif.createdAtMs);
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      let group = groupByKey.get(key);
+      if (!group) {
+        group = {
+          key,
+          label: formatNotifGroupDate(notif.createdAtMs),
+          items: [],
+        };
+        groupByKey.set(key, group);
+        groups.push(group);
+      }
+      group.items.push(notif);
+    }
+
+    return { actionNotifs: actions, timelineGroups: groups };
+  }, [visibleNotifications, requestsById, currentUserId]);
+
+  const showCheckIns =
+    checkInPendingThreads.length > 0 && (filter === "all" || filter === "deals");
+  const hasActionSection = actionNotifs.length > 0 || showCheckIns;
+  const hasAnyItems = hasActionSection || timelineGroups.length > 0;
+
   return (
-    <section className="notif-page">
-      <div className="wallet-info">
-        <div className="info-icon">
-          <BellRing size={18} />
-        </div>
-        <div style={{ flex: 1 }}>
-          <strong>إشعارات العملاء وطلبات العمل الفورية</strong>
-          <p>
-            تصلك هنا فورًا كل طلبات التواصل من العملاء وأصحاب المشاريع لتتمكن من قبولها أو الرد عليها مباشرة.
-          </p>
-        </div>
-        {supportsBrowserNotifications && browserNotifPermission !== "granted" && (
-          <button
-            type="button"
-            className="primary-button"
-            style={{ whiteSpace: "nowrap", fontSize: 11, padding: "8px 12px" }}
-            onClick={onEnableBrowserNotifs}
-          >
-            <Bell size={14} /> تفعيل تنبيهات المتصفح
-          </button>
-        )}
-        {supportsBrowserNotifications && browserNotifPermission === "granted" && (
-          <span className="notif-status-tag accepted">
-            <Check size={13} /> تنبيهات المتصفح مفعّلة
-          </span>
-        )}
+    <section className="dn-page">
+      <div className="dn-header">
+        <h1>الإشعارات</h1>
+        <button
+          type="button"
+          className="dn-mark-all-btn"
+          disabled={unreadCount === 0}
+          onClick={onMarkAllRead}
+        >
+          تعليم الكل كمقروء
+        </button>
       </div>
 
-      {checkInPendingThreads.length > 0 && (
-        <div className="deal-checkin-card">
-          <div className="deal-checkin-head">
-            <Clock size={16} />
-            <strong>
-              لديك {formatArabicNumber(checkInPendingThreads.length)} محادثة مرّ عليها ٢٤ ساعة دون
-              تفاعل — سلمت؟
-            </strong>
-          </div>
-          <p>افتح المحادثة لاختيار «سلمت» أو «لسا مسلمش» أو إلغاء المعاملة واسترداد الرسوم:</p>
-          <div className="deal-checkin-actions">
-            {checkInPendingThreads.map((thread) => (
-              <button
-                key={thread.id}
-                type="button"
-                className="deal-btn subtle"
-                onClick={() => onOpenMessages(thread.id)}
-              >
-                <MessageCircle size={13} /> {thread.name} (سلمت؟)
-              </button>
-            ))}
-          </div>
+      {supportsBrowserNotifications && browserNotifPermission === "granted" && (
+        <div className="dn-browser-status dn-browser-status--granted">
+          ✓ تنبيهات المتصفح مفعّلة
+        </div>
+      )}
+      {supportsBrowserNotifications && browserNotifPermission !== "granted" && (
+        <div className="dn-browser-status">
+          <button type="button" className="dn-browser-enable" onClick={onEnableBrowserNotifs}>
+            <Bell size={14} /> تفعيل تنبيهات المتصفح
+          </button>
         </div>
       )}
 
-      <div className="notif-toolbar">
-        <div className="filter-row" style={{ marginBottom: 0, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className={`filter-chip ${filter === "all" ? "selected" : ""}`}
-            onClick={() => setFilter("all")}
-          >
-            الكل ({formatArabicNumber(notifications.length)})
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${filter === "unread" ? "selected" : ""}`}
-            onClick={() => setFilter("unread")}
-          >
-            غير مقروءة ({formatArabicNumber(unreadCount)})
-          </button>
-          <button
-            type="button"
-            className={`filter-chip ${filter === "requests" ? "selected" : ""}`}
-            onClick={() => setFilter("requests")}
-          >
-            طلبات العملاء ({formatArabicNumber(clientRequestCount)})
-          </button>
-        </div>
-        {unreadCount > 0 && (
-          <button type="button" className="cancel-button" onClick={onMarkAllRead}>
-            <CheckCheck size={14} style={{ verticalAlign: "middle", marginLeft: 5 }} />
-            تحديد الكل كمقروء
-          </button>
-        )}
+      <div className="dn-filters">
+        <button
+          type="button"
+          className={`dn-filter-btn ${filter === "all" ? "selected" : ""}`}
+          onClick={() => setFilter("all")}
+        >
+          الكل
+        </button>
+        <button
+          type="button"
+          className={`dn-filter-btn ${filter === "requests" ? "selected" : ""}`}
+          onClick={() => setFilter("requests")}
+        >
+          طلبات العملاء
+        </button>
+        <button
+          type="button"
+          className={`dn-filter-btn ${filter === "messages" ? "selected" : ""}`}
+          onClick={() => setFilter("messages")}
+        >
+          الرسائل
+        </button>
+        <button
+          type="button"
+          className={`dn-filter-btn ${filter === "deals" ? "selected" : ""}`}
+          onClick={() => setFilter("deals")}
+        >
+          المعاملات
+        </button>
       </div>
 
-      <div className="notif-list">
-        {visibleNotifications.length > 0 ? (
-          visibleNotifications.map((notif) => {
+      {hasActionSection && (
+        <>
+          <h2 className="dn-group-title">محتاج ردك</h2>
+          {actionNotifs.map(({ notif, relatedRequest }) => {
+            const isBusy = respondingRequestId === relatedRequest.id;
+            const actorAvatar = partnerProfilesById[notif.actorUserId]?.avatar_url;
+            return (
+              <article key={notif.id} className="dn-card dn-card--action">
+                <div className="dn-action-top">
+                  <span aria-hidden="true" className="dn-avatar dn-avatar--lime">
+                    {actorAvatar ? (
+                      <img src={actorAvatar} alt="" />
+                    ) : (
+                      getInitials(notif.actorDisplayName || notif.title)
+                    )}
+                  </span>
+                  <div className="dn-card-content">
+                    <div className="dn-card-title">{notif.title}</div>
+                    <div className="dn-card-sub">{notif.body}</div>
+                  </div>
+                </div>
+                <div className="dn-action-buttons">
+                  <button
+                    type="button"
+                    className="dn-btn-accept"
+                    disabled={isBusy}
+                    title="قبول الطلب وخصم معاملة واحدة من رصيد المحفظة"
+                    onClick={() => onRespondRequest(relatedRequest, "accepted", notif.id)}
+                  >
+                    {isBusy && <LoaderCircle className="spin" size={14} />}
+                    قبول
+                  </button>
+                  <button
+                    type="button"
+                    className="dn-btn-outline"
+                    disabled={isBusy}
+                    onClick={() => onRespondRequest(relatedRequest, "declined", notif.id)}
+                  >
+                    رفض
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+
+          {showCheckIns &&
+            checkInPendingThreads.map((thread) => (
+              <article key={`checkin-${thread.id}`} className="dn-card dn-card--action">
+                <div className="dn-action-top">
+                  <span aria-hidden="true" className="dn-avatar dn-avatar--lime">
+                    {thread.avatar ? <img src={thread.avatar} alt="" /> : getInitials(thread.name)}
+                  </span>
+                  <div className="dn-card-content">
+                    <div className="dn-card-title">{thread.name} — سلمت؟</div>
+                    <div className="dn-card-sub">
+                      مرّ ٢٤ ساعة دون تفاعل · افتح المحادثة لتأكيد التسليم أو الإلغاء
+                    </div>
+                  </div>
+                </div>
+                <div className="dn-action-buttons">
+                  <button
+                    type="button"
+                    className="dn-btn-accept"
+                    onClick={() => onOpenMessages(thread.id)}
+                  >
+                    المحادثة
+                  </button>
+                </div>
+              </article>
+            ))}
+        </>
+      )}
+
+      {timelineGroups.map((group) => (
+        <div key={group.key} style={{ display: "contents" }}>
+          <h2 className="dn-group-title">{group.label}</h2>
+          {group.items.map((notif) => {
             const relatedRequest = notif.requestId ? requestsById[notif.requestId] : undefined;
-            const isIncomingPending =
-              notif.type === "client_request" &&
-              relatedRequest &&
-              relatedRequest.toUserId === currentUserId &&
-              relatedRequest.status === "pending";
-            const isBusy = Boolean(relatedRequest && respondingRequestId === relatedRequest.id);
-            const senderRole =
-              notif.actorAccountType === "client" ? "عميل · صاحب مشروع" : "مستقل";
+            const actorAvatar = partnerProfilesById[notif.actorUserId]?.avatar_url;
+            const isDanger =
+              notif.type === "deal_cancelled" || notif.type === "request_declined";
+            const isPositive =
+              notif.type === "deal_delivered" || notif.type === "request_accepted";
+            const canOpenChat = Boolean(
+              notif.requestId &&
+                (relatedRequest?.status === "accepted" ||
+                  notif.type === "chat_message" ||
+                  notif.type === "deal_delivered" ||
+                  notif.type === "deal_cancelled"),
+            );
+
+            let subtitle = notif.body;
+            if (
+              relatedRequest?.deal_status === "cancelled" &&
+              !subtitle.includes("ملغ") &&
+              !subtitle.includes("ألغ")
+            ) {
+              subtitle = `${subtitle} · المعاملة ملغاة`;
+            } else if (
+              relatedRequest?.deal_status === "delivered" &&
+              !subtitle.includes("تسليم")
+            ) {
+              subtitle = `${subtitle} · تم التسليم`;
+            } else if (
+              relatedRequest?.status === "declined" &&
+              !subtitle.includes("رفض") &&
+              !subtitle.includes("اعتذار")
+            ) {
+              subtitle = `${subtitle} · تم الاعتذار`;
+            }
 
             return (
               <article
                 key={notif.id}
-                className={`notif-card ${notif.is_read ? "" : "unread"}`}
+                className={`dn-card ${notif.is_read ? "" : "dn-card--unread"}`}
               >
-                <div
-                  className={`notif-card-icon ${
-                    notif.type === "request_accepted" || notif.type === "deal_delivered"
-                      ? "accepted"
-                      : notif.type === "request_declined" || notif.type === "deal_cancelled"
-                        ? "declined"
-                        : ""
+                <span
+                  aria-hidden="true"
+                  className={`dn-avatar ${
+                    isDanger
+                      ? "dn-avatar--danger"
+                      : isPositive
+                        ? "dn-avatar--lime"
+                        : "dn-avatar--sage"
                   }`}
                 >
-                  {notif.type === "request_accepted" || notif.type === "deal_delivered" ? (
-                    <Check size={18} />
-                  ) : notif.type === "request_declined" || notif.type === "deal_cancelled" ? (
-                    <X size={18} />
+                  {isDanger ? (
+                    "✕"
+                  ) : isPositive ? (
+                    "✓"
+                  ) : actorAvatar ? (
+                    <img src={actorAvatar} alt="" />
                   ) : (
-                    <BellRing size={18} />
+                    getInitials(notif.actorDisplayName || notif.title)
                   )}
+                </span>
+                <div className="dn-card-content">
+                  <div className="dn-card-title">{notif.title}</div>
+                  <div className="dn-card-sub">{subtitle}</div>
                 </div>
-                <div className="notif-card-body">
-                  <div className="notif-card-head">
-                    <strong>{notif.title}</strong>
-                    <time>{formatArabicDate(notif.createdAtMs)}</time>
-                  </div>
-                  <div className="notif-card-meta">
-                    من: {notif.actorDisplayName} (<span dir="ltr">@{notif.actorUsername}</span>) ·{" "}
-                    {senderRole}
-                  </div>
-                  <div className="notif-card-message">{notif.body}</div>
-
-                  <div className="notif-card-actions">
-                    {relatedRequest && (
-                      <span
-                        className={`notif-status-tag ${
-                          relatedRequest.deal_status === "cancelled"
-                            ? "declined"
-                            : relatedRequest.status
-                        }`}
-                      >
-                        {relatedRequest.deal_status === "delivered"
-                          ? "تم التسليم"
-                          : relatedRequest.deal_status === "cancelled"
-                            ? "أُلغيت المعاملة"
-                            : relatedRequest.status === "accepted"
-                              ? "تم قبول الطلب"
-                              : relatedRequest.status === "declined"
-                                ? "تم الاعتذار عن الطلب"
-                                : "بانتظار الرد"}
-                      </span>
-                    )}
-
-                    {isIncomingPending && relatedRequest && (
-                      <>
-                        <button
-                          type="button"
-                          className="primary-button"
-                          disabled={isBusy}
-                          title="قبول الطلب وخصم معاملة واحدة من رصيد المحفظة"
-                          style={{ padding: "7px 12px", fontSize: 11 }}
-                          onClick={() => onRespondRequest(relatedRequest, "accepted", notif.id)}
-                        >
-                          {isBusy ? (
-                            <LoaderCircle className="spin" size={13} />
-                          ) : (
-                            <Check size={13} />
-                          )}
-                          قبول الطلب (خصم معاملة)
-                        </button>
-                        <button
-                          type="button"
-                          className="cancel-button"
-                          disabled={isBusy}
-                          style={{ padding: "7px 12px", fontSize: 11 }}
-                          onClick={() => onRespondRequest(relatedRequest, "declined", notif.id)}
-                        >
-                          رفض
-                        </button>
-                      </>
-                    )}
-
-                    {relatedRequest?.status === "accepted" && (
-                      <button
-                        type="button"
-                        className="connect-button"
-                        style={{ fontSize: 11 }}
-                        onClick={() => onOpenMessages(relatedRequest.id)}
-                      >
-                        فتح المحادثة <ArrowLeft size={13} />
-                      </button>
-                    )}
-
-                    {!notif.is_read && (
-                      <button
-                        type="button"
-                        className="connect-button"
-                        style={{ marginRight: "auto", color: "#5f6e65" }}
-                        onClick={() => onMarkRead(notif.id)}
-                      >
-                        <Check size={13} /> تحديد كمقروء
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <span className="dn-time">{formatNotifTime(notif.createdAtMs)}</span>
+                {canOpenChat ? (
+                  <button
+                    type="button"
+                    className="dn-btn-outline"
+                    onClick={() => {
+                      if (!notif.is_read) onMarkRead(notif.id);
+                      onOpenMessages(notif.requestId);
+                    }}
+                  >
+                    المحادثة
+                  </button>
+                ) : !notif.is_read ? (
+                  <button
+                    type="button"
+                    className="dn-btn-outline"
+                    onClick={() => onMarkRead(notif.id)}
+                  >
+                    تحديد كمقروء
+                  </button>
+                ) : null}
               </article>
             );
-          })
-        ) : (
-          <div className="empty-state">
-            {filter !== "all" ? (
-              "لا توجد إشعارات ضمن هذا التصنيف حاليًا."
-            ) : (
-              <div style={{ display: "grid", gap: 10, justifyItems: "center" }}>
-                <span>لا توجد إشعارات بعد. عندما يتواصل معك عميل سيظهر التنبيه هنا فورًا.</span>
-                <button
-                  type="button"
-                  className="cancel-button"
-                  onClick={onOpenAssign}
-                >
-                  تصفح قائمة «تعيين»
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+          })}
+        </div>
+      ))}
+
+      {!hasAnyItems && (
+        <div className="dn-empty">
+          <span>
+            {filter !== "all"
+              ? "لا توجد إشعارات ضمن هذا التصنيف حاليًا."
+              : "لا توجد إشعارات بعد. عندما يتواصل معك عميل سيظهر التنبيه هنا فورًا."}
+          </span>
+          {filter === "all" && (
+            <button type="button" className="dn-btn-outline" onClick={onOpenAssign}>
+              تصفح قائمة «تعيين»
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -3388,20 +4077,27 @@ function WalletContent({
   const hasPending = requests.some((req) => req.status === "pending");
 
   return (
-    <section className="wallet-page">
-      <div className="wallet-summary">
+    <section className="dw-page">
+      <div className="dd-header">
+        <h1>{isLocked ? "تفعيل الحساب والمحفظة" : "المحفظة"}</h1>
+        <button type="button" className="dw-cta-btn" onClick={onTopup}>
+          <Plus size={17} /> طلب شحن رصيد
+        </button>
+      </div>
+
+      <div className="dw-summary">
         <div>
-          <span>
+          <span className="dw-summary-label">
             {isLocked
               ? "الحساب مقفول — يتطلب شحن المحفظة"
               : isClient
                 ? "محفظة العميل (الحساب مفتوح)"
                 : "رصيدك المتاح"}
           </span>
-          <strong>
+          <strong className="dw-summary-amount">
             {formatArabicNumber(wallet.balance_egp)} <small>جنيه مصري</small>
           </strong>
-          <p>
+          <p className="dw-summary-sub">
             {isLocked ? <Lock size={15} /> : <ShieldCheck size={15} />}
             {" "}
             {isClient
@@ -3409,13 +4105,13 @@ function WalletContent({
               : `المعاملات المتاحة: ${formatArabicNumber(wallet.remaining_transactions)} معاملة`}
           </p>
         </div>
-        <button className="primary-button" onClick={onTopup}>
+        <button type="button" className="dh-hero-btn-primary" onClick={onTopup}>
           <Plus size={17} /> طلب شحن رصيد
         </button>
       </div>
 
-      <div className="wallet-info">
-        <div className="info-icon">
+      <div className="dw-info-card">
+        <div className="dw-info-icon" aria-hidden="true">
           {isLocked ? <Lock size={18} /> : <CircleHelp size={18} />}
         </div>
         <div>
@@ -3438,25 +4134,30 @@ function WalletContent({
         </div>
       </div>
 
-      <div className="transaction-card">
-        <div className="section-title-row">
-          <div>
-            <h2>طلبات الشحن الخاصة بك</h2>
-          </div>
-        </div>
+      <div className="dw-card">
+        <h2 className="dw-card-title">طلبات الشحن الخاصة بك</h2>
         {requests.length > 0 ? (
           requests.map((req) => (
-            <div className="transaction-row" key={req.id}>
-              <span className={`transaction-icon ${req.status === "rejected" ? "debit" : "credit"}`}>
+            <div className="dw-row" key={req.id}>
+              <span
+                aria-hidden="true"
+                className={`dn-avatar ${
+                  req.status === "rejected"
+                    ? "dn-avatar--danger"
+                    : req.status === "approved"
+                      ? "dn-avatar--lime"
+                      : "dn-avatar--sage"
+                }`}
+              >
                 {req.status === "approved" ? (
-                  <Check size={17} />
+                  <Check size={18} />
                 ) : req.status === "rejected" ? (
-                  <X size={17} />
+                  <X size={18} />
                 ) : (
-                  <Wallet size={17} />
+                  <Wallet size={18} />
                 )}
               </span>
-              <div className="transaction-copy">
+              <div className="dw-row-copy">
                 <strong>
                   طلب {formatArabicNumber(req.requested_transactions)} معاملات ·{" "}
                   {topupStatusLabel(req.status)}
@@ -3469,44 +4170,57 @@ function WalletContent({
               </div>
               <button
                 type="button"
-                className="cancel-button"
+                className="dn-btn-outline"
                 onClick={() => onPreviewReceipt(req.receipt_image_url)}
               >
                 <Eye size={14} /> الإيصال
               </button>
-              <strong className={req.status === "rejected" ? "debit" : "credit"}>
+              <strong
+                className={`dw-amount ${
+                  req.status === "rejected" ? "dw-amount--debit" : "dw-amount--credit"
+                }`}
+              >
                 {formatArabicNumber(req.approved_amount_egp ?? req.calculated_amount_egp)} ج.م
               </strong>
             </div>
           ))
         ) : (
-          <div className="empty-state">لم تقدّم أي طلب شحن بعد.</div>
+          <div className="dn-empty" style={{ border: 0, padding: "16px 0" }}>
+            لم تقدّم أي طلب شحن بعد.
+          </div>
         )}
       </div>
 
-      <div className="transaction-card">
-        <div className="section-title-row">
-          <div>
-            <h2>آخر العمليات المالية</h2>
-          </div>
-        </div>
+      <div className="dw-card">
+        <h2 className="dw-card-title">آخر العمليات المالية</h2>
         {transactions.length > 0 ? (
           transactions.map((item) => (
-            <div className="transaction-row" key={item.id}>
-              <span className={`transaction-icon ${item.type}`}>
-                {item.type === "credit" ? <ArrowDownLeft size={17} /> : <ArrowUpLeft size={17} />}
+            <div className="dw-row" key={item.id}>
+              <span
+                aria-hidden="true"
+                className={`dn-avatar ${
+                  item.type === "credit" ? "dn-avatar--lime" : "dn-avatar--danger"
+                }`}
+              >
+                {item.type === "credit" ? <ArrowDownLeft size={18} /> : <ArrowUpLeft size={18} />}
               </span>
-              <div className="transaction-copy">
+              <div className="dw-row-copy">
                 <strong>{item.title}</strong>
                 <span>{formatArabicDate(item.createdAtMs)}</span>
               </div>
-              <strong className={item.type}>
+              <strong
+                className={`dw-amount ${
+                  item.type === "credit" ? "dw-amount--credit" : "dw-amount--debit"
+                }`}
+              >
                 {item.type === "credit" ? "+" : "−"} {formatArabicNumber(item.amount_egp)} ج.م
               </strong>
             </div>
           ))
         ) : (
-          <div className="empty-state">لا توجد عمليات مسجلة في محفظتك بعد.</div>
+          <div className="dn-empty" style={{ border: 0, padding: "16px 0" }}>
+            لا توجد عمليات مسجلة في محفظتك بعد.
+          </div>
         )}
       </div>
     </section>
@@ -3641,14 +4355,18 @@ function AdminContent({
   }
 
   return (
-    <section className="wallet-page">
-      <div className="wallet-summary">
+    <section className="dw-page">
+      <div className="dd-header">
+        <h1>إدارة المحافظ والشحن</h1>
+      </div>
+
+      <div className="dw-summary">
         <div>
-          <span>لوحة تحكم الإدارة (Superuser)</span>
-          <strong>
+          <span className="dw-summary-label">لوحة تحكم الإدارة (Superuser)</span>
+          <strong className="dw-summary-amount">
             {formatArabicNumber(pendingCount)} <small>طلبات قيد المراجعة</small>
           </strong>
-          <p>
+          <p className="dw-summary-sub">
             <ShieldCheck size={15} /> إجمالي الطلبات: {formatArabicNumber(requests.length)} · إجمالي
             الحسابات: {formatArabicNumber(profiles.length)} · سعر المعاملة:{" "}
             {formatArabicNumber(unitPriceEgp)} ج.م
@@ -3656,13 +4374,9 @@ function AdminContent({
         </div>
       </div>
 
-      <div className="transaction-card">
-        <div className="section-title-row">
-          <div>
-            <h2>إعدادات تسعير المعاملات</h2>
-          </div>
-        </div>
-        <div className="setup-fields" style={{ marginTop: 12 }}>
+      <div className="dw-card">
+        <h2 className="dw-card-title">إعدادات تسعير المعاملات</h2>
+        <div className="dw-fields">
           <label>
             <span>سعر المعاملة الواحدة (ج.م)</span>
             <input
@@ -3686,14 +4400,14 @@ function AdminContent({
           <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <button
               type="button"
-              className="primary-button"
+              className="dn-btn-accept"
               disabled={savingSettings}
               onClick={() => void handleSaveSettings()}
             >
               {savingSettings ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}
               حفظ التسعير
             </button>
-            <span style={{ fontSize: 12, color: "var(--muted)" }}>
+            <span style={{ fontSize: 13, color: "#52655C" }}>
               الحد الأدنى الحالي للشحن: {formatArabicNumber(minTransactions)} معاملات (
               {formatArabicNumber(minTransactions * unitPriceEgp)} ج.م)
             </span>
@@ -3701,7 +4415,7 @@ function AdminContent({
         </div>
       </div>
 
-      <div className="filter-row" style={{ marginBottom: 0 }}>
+      <div className="dn-filters">
         {(
           [
             { id: "pending", label: `قيد المراجعة (${formatArabicNumber(pendingCount)})` },
@@ -3712,7 +4426,8 @@ function AdminContent({
         ).map((tab) => (
           <button
             key={tab.id}
-            className={`filter-chip ${statusFilter === tab.id ? "selected" : ""}`}
+            type="button"
+            className={`dn-filter-btn ${statusFilter === tab.id ? "selected" : ""}`}
             onClick={() => setStatusFilter(tab.id)}
           >
             {tab.label}
@@ -3720,12 +4435,8 @@ function AdminContent({
         ))}
       </div>
 
-      <div className="transaction-card">
-        <div className="section-title-row">
-          <div>
-            <h2>طلبات الشحن الواردة</h2>
-          </div>
-        </div>
+      <div className="dw-card">
+        <h2 className="dw-card-title">طلبات الشحن الواردة</h2>
         {visibleRequests.length > 0 ? (
           visibleRequests.map((req) => {
             const isBusy = busyId === req.id;
@@ -3734,26 +4445,27 @@ function AdminContent({
             const noteValue = noteDrafts[req.id] ?? "";
 
             return (
-              <div
-                key={req.id}
-                style={{
-                  borderTop: "1px solid #f0f2f0",
-                  padding: "14px 0",
-                  display: "grid",
-                  gap: 10,
-                }}
-              >
-                <div className="transaction-row" style={{ borderTop: 0, padding: 0 }}>
-                  <span className={`transaction-icon ${req.status === "rejected" ? "debit" : "credit"}`}>
+              <div key={req.id} className="dw-request-item">
+                <div className="dw-row" style={{ borderTop: 0, padding: 0 }}>
+                  <span
+                    aria-hidden="true"
+                    className={`dn-avatar ${
+                      req.status === "rejected"
+                        ? "dn-avatar--danger"
+                        : req.status === "approved"
+                          ? "dn-avatar--lime"
+                          : "dn-avatar--sage"
+                    }`}
+                  >
                     {req.status === "approved" ? (
-                      <Check size={17} />
+                      <Check size={18} />
                     ) : req.status === "rejected" ? (
-                      <X size={17} />
+                      <X size={18} />
                     ) : (
-                      <Wallet size={17} />
+                      <Wallet size={18} />
                     )}
                   </span>
-                  <div className="transaction-copy">
+                  <div className="dw-row-copy">
                     <strong>
                       {req.userDisplayName} (@{req.username}) · {topupStatusLabel(req.status)}
                     </strong>
@@ -3762,7 +4474,7 @@ function AdminContent({
                       {req.transfer_reference ? ` · مرجع التحويل: ${req.transfer_reference}` : ""}
                     </span>
                   </div>
-                  <strong className="credit">
+                  <strong className="dw-amount dw-amount--credit">
                     {formatArabicNumber(req.requested_transactions)} معاملات (
                     {formatArabicNumber(req.calculated_amount_egp)} ج.م)
                   </strong>
@@ -3771,13 +4483,13 @@ function AdminContent({
                 <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    className="cancel-button"
+                    className="dn-btn-outline"
                     onClick={() => onPreviewReceipt(req.receipt_image_url)}
                   >
-                    <Eye size={14} /> عرض صورة التحويل
+                    <Eye size={15} /> عرض صورة التحويل
                   </button>
                   {req.status !== "pending" && (
-                    <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                    <span style={{ fontSize: 13, color: "#52655C" }}>
                       المعتمد: {formatArabicNumber(req.approved_transactions ?? 0)} معاملات (
                       {formatArabicNumber(req.approved_amount_egp ?? 0)} ج.م)
                       {req.admin_note ? ` · ${req.admin_note}` : ""}
@@ -3786,7 +4498,7 @@ function AdminContent({
                 </div>
 
                 {req.status === "pending" && (
-                  <div className="setup-fields" style={{ marginTop: 4 }}>
+                  <div className="dw-fields">
                     <label>
                       <span>عدد المعاملات المراد إضافتها</span>
                       <input
@@ -3828,10 +4540,10 @@ function AdminContent({
                         }
                       />
                     </label>
-                    <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8 }}>
+                    <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <button
                         type="button"
-                        className="primary-button"
+                        className="dn-btn-accept"
                         disabled={isBusy}
                         onClick={() => void handleApprove(req)}
                       >
@@ -3840,7 +4552,7 @@ function AdminContent({
                       </button>
                       <button
                         type="button"
-                        className="cancel-button"
+                        className="dn-btn-outline"
                         disabled={isBusy}
                         onClick={() => void handleReject(req)}
                       >
@@ -3853,16 +4565,14 @@ function AdminContent({
             );
           })
         ) : (
-          <div className="empty-state">لا توجد طلبات شحن في هذا التصنيف.</div>
+          <div className="dn-empty" style={{ border: 0, padding: "16px 0" }}>
+            لا توجد طلبات شحن في هذا التصنيف.
+          </div>
         )}
       </div>
 
-      <div className="transaction-card">
-        <div className="section-title-row">
-          <div>
-            <h2>محافظ المستخدمين (إضافة رصيد يدوية)</h2>
-          </div>
-        </div>
+      <div className="dw-card">
+        <h2 className="dw-card-title">محافظ المستخدمين (إضافة رصيد يدوية)</h2>
         {profiles.length > 0 ? (
           profiles.map((userProfile) => {
             const userWallet = wallets[userProfile.id];
@@ -3871,8 +4581,15 @@ function AdminContent({
             const unlocked = userWallet?.is_unlocked && remaining > 0;
             const isClientUser = userProfile.account_type === "client";
             return (
-              <div className="transaction-row" key={userProfile.id}>
-                <div className="transaction-copy">
+              <div className="dw-row" key={userProfile.id}>
+                <span aria-hidden="true" className="dn-avatar dn-avatar--sage">
+                  {userProfile.avatar_url ? (
+                    <img src={userProfile.avatar_url} alt="" />
+                  ) : (
+                    getInitials(userProfile.display_name)
+                  )}
+                </span>
+                <div className="dw-row-copy">
                   <strong>
                     {userProfile.display_name} (@{userProfile.username}) ·{" "}
                     {isClientUser ? "عميل" : "مستقل"}
@@ -3886,17 +4603,19 @@ function AdminContent({
                 {!isClientUser && (
                   <button
                     type="button"
-                    className="primary-button"
+                    className="dn-btn-accept"
                     onClick={() => onOpenManualCredit(userProfile)}
                   >
-                    <Plus size={14} /> إضافة رصيد
+                    <Plus size={15} /> إضافة رصيد
                   </button>
                 )}
               </div>
             );
           })
         ) : (
-          <div className="empty-state">لا يوجد مستخدمون مسجلون بعد.</div>
+          <div className="dn-empty" style={{ border: 0, padding: "16px 0" }}>
+            لا يوجد مستخدمون مسجلون بعد.
+          </div>
         )}
       </div>
     </section>

@@ -805,6 +805,11 @@ export function mapProfileDoc(id: string, data: Record<string, unknown>): DakhlP
         ? Math.max(0, Math.trunc(data.review_count))
         : 0,
     account_type: accountType,
+    updatedAtMs: data.updatedAt
+      ? timestampToMillis(data.updatedAt)
+      : data.createdAt
+        ? timestampToMillis(data.createdAt)
+        : 0,
   };
 }
 

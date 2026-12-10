@@ -39,6 +39,7 @@ export interface DakhlProfile {
   review_score?: number;
   review_count?: number;
   account_type?: AccountType;
+  updatedAtMs?: number;
 }
 
 export interface AuthMeta {
